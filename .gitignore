@@ -1,0 +1,64 @@
+# Dependencies and local package-manager cache
+/node_modules/
+/.npm-cache/
+/.npmrc
+
+# Frontend build output
+/dist/
+/coverage/
+
+# Separate marketing website (deployed independently)
+/website/
+
+# Rust and Tauri generated output
+/src-tauri/target/
+/src-tauri/gen/schemas/
+
+# Packaged applications and release artifacts
+*.app
+*.app.tar.gz
+*.dmg
+*.sig
+
+# Local databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+/backups/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+
+# Logs and temporary files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# macOS metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editors and local tooling
+/.idea/
+/.vscode/
+/.vercel/

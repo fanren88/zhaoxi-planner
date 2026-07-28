@@ -1,0 +1,57 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  getNearbyTaskTimeOptions,
+  normalizeTaskTime,
+  sortTasksByTime,
+  TASK_TIME_OPTIONS,
+} from "./taskTime.js";
+
+test("TASK_TIME_OPTIONS covers a day in half-hour increments", () => {
+  assert.equal(TASK_TIME_OPTIONS.length, 48);
+  assert.deepEqual(TASK_TIME_OPTIONS.slice(0, 4), ["00:00", "00:30", "01:00", "01:30"]);
+  assert.equal(TASK_TIME_OPTIONS.at(-1), "23:30");
+});
+
+test("normalizeTaskTime accepts zero-padded 24-hour times", () => {
+  assert.equal(normalizeTaskTime("09:05"), "09:05");
+  assert.equal(normalizeTaskTime("23:59"), "23:59");
+  assert.equal(normalizeTaskTime(" 08:30 "), "08:30");
+});
+
+test("normalizeTaskTime rejects incomplete or invalid values", () => {
+  assert.equal(normalizeTaskTime("9:05"), "");
+  assert.equal(normalizeTaskTime("24:00"), "");
+  assert.equal(normalizeTaskTime("12:60"), "");
+  assert.equal(normalizeTaskTime(null), "");
+});
+
+test("getNearbyTaskTimeOptions returns a compact window around the selected time", () => {
+  assert.deepEqual(
+    getNearbyTaskTimeOptions("14:15"),
+    ["13:30", "14:00", "14:30", "15:00", "15:30"],
+  );
+  assert.deepEqual(
+    getNearbyTaskTimeOptions("00:00"),
+    ["00:00", "00:30", "01:00", "01:30", "02:00"],
+  );
+  assert.deepEqual(
+    getNearbyTaskTimeOptions("23:59"),
+    ["21:30", "22:00", "22:30", "23:00", "23:30"],
+  );
+});
+
+test("sortTasksByTime places timed tasks first and keeps stable order", () => {
+  const tasks = [
+    { id: "all-day-1", title: "全天一" },
+    { id: "late", title: "晚", time: "18:30" },
+    { id: "early-1", title: "早一", time: "08:00" },
+    { id: "early-2", title: "早二", time: "08:00" },
+    { id: "all-day-2", title: "全天二" },
+  ];
+
+  assert.deepEqual(
+    sortTasksByTime(tasks).map((task) => task.id),
+    ["early-1", "early-2", "late", "all-day-1", "all-day-2"],
+  );
+});

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "quick-capture",
+    "label": "快速捕获",
+    "description": "在任何应用前弹出独立窗口，立即记下此刻的想法。",
+    "display": "⌥⇧N",
+    "accelerator": "Option+Shift+N",
+    "scope": "global"
+  },
+  {
+    "id": "search",
+    "label": "搜索",
+    "description": "按标题匹配任务与计划",
+    "display": "⌘K",
+    "scope": "app"
+  },
+  {
+    "id": "search-navigation",
+    "label": "切换搜索结果",
+    "description": "在搜索结果之间逐条移动",
+    "display": "↑ ↓",
+    "scope": "app"
+  },
+  {
+    "id": "confirm",
+    "label": "确认 / 保存",
+    "description": "编辑任务或填写内容时保存",
+    "display": "Enter",
+    "scope": "app"
+  },
+  {
+    "id": "cancel",
+    "label": "取消 / 关闭",
+    "description": "退出浮层或当前编辑状态",
+    "display": "Esc",
+    "scope": "app"
+  }
+]

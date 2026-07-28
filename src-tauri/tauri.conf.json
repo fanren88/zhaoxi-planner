@@ -1,0 +1,70 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "朝夕",
+  "version": "0.14.0",
+  "identifier": "com.zhaoxi.planner",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:4173",
+    "beforeDevCommand": "npm run dev -- --host 127.0.0.1 --port 4173 --strictPort",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "朝夕",
+        "width": 1280,
+        "height": 780,
+        "minWidth": 1100,
+        "minHeight": 700,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false,
+        "titleBarStyle": "Overlay",
+        "trafficLightPosition": {
+          "x": 22,
+          "y": 22
+        },
+        "hiddenTitle": true
+      },
+      {
+        "label": "quick-capture",
+        "url": "quick-capture.html",
+        "title": "快速捕获",
+        "width": 520,
+        "height": 140,
+        "resizable": false,
+        "decorations": false,
+        "visible": false,
+        "center": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "hiddenTitle": true,
+        "focus": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "category": "Productivity",
+    "shortDescription": "一款本地优先的个人计划与时间管理应用",
+    "longDescription": "朝夕帮助你通过周、月、年计划和日历视图，把长期目标落实到每天。数据优先保存在本机，也可选择通过 iCloud Drive 自动同步。",
+    "copyright": "Copyright © 2026 ZhaoXi",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "signingIdentity": "-"
+    }
+  }
+}
