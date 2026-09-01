@@ -1369,6 +1369,82 @@ button:active { transform: scale(0.97); }
   font-size: 14px;
 }
 .organizer-view { padding: 8px 0 44px; }
+.organizer-batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 14px 8px;
+  padding: 7px 12px;
+  border-radius: var(--r-thumb);
+  background: var(--hover);
+}
+.organizer-batch-bar.is-batch { justify-content: space-between; }
+.organizer-batch-toggle {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 550;
+}
+.organizer-batch-toggle:hover { background: var(--track); color: var(--text); }
+.organizer-batch-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 11px;
+}
+.organizer-batch-count { color: var(--text-2); font-size: 11px; }
+.organizer-batch-actions { display: flex; align-items: center; gap: 6px; }
+.organizer-batch-actions button {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 11px;
+}
+.organizer-batch-actions button:hover:not(:disabled) { background: var(--track); color: var(--text); }
+.organizer-batch-actions button:disabled { opacity: 0.4; cursor: default; }
+.organizer-batch-date {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+}
+.organizer-batch-date:hover:not(.is-disabled) { background: var(--track); color: var(--text); }
+.organizer-batch-date.is-disabled { opacity: 0.4; }
+.organizer-batch-date input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.organizer-pick {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--r-thumb);
+}
+.organizer-pick.is-selected { background: var(--accent-tint); }
+.organizer-pick > input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin-left: 8px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
 .organizer-section { padding: 17px 14px 12px; border-bottom: 1px solid var(--hairline); }
 .organizer-section-heading {
   display: flex;

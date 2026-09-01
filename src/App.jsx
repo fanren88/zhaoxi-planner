@@ -635,6 +635,23 @@ export function App() {
     setTasksByDate(result.tasksByDate);
   }
 
+  // 整理视图批量移动：重复任务按“仅此任务”处理，不逐个弹作用域弹窗
+  function batchRescheduleItems(items, targetDateKey) {
+    if (!targetDateKey) return;
+    let nextTasks = tasksByDate;
+    for (const { dateKey, taskId } of items.day || []) {
+      nextTasks = rescheduleDailyTask(nextTasks, dateKey, taskId, targetDateKey);
+    }
+    let nextInbox = inboxTasks;
+    for (const taskId of items.inbox || []) {
+      const result = scheduleInboxTask(nextInbox, nextTasks, taskId, targetDateKey);
+      nextInbox = result.inboxTasks;
+      nextTasks = result.tasksByDate;
+    }
+    if (nextTasks !== tasksByDate) setTasksByDate(nextTasks);
+    if (nextInbox !== inboxTasks) setInboxTasks(nextInbox);
+  }
+
   function createCategory(name) {
     const category = createCategoryRecord(
       categories,
@@ -1073,6 +1090,7 @@ export function App() {
           onRescheduleTask={rescheduleTask}
           onScheduleAllInbox={arrangeAllInboxToday}
           onScheduleInboxTask={arrangeInboxTask}
+          onBatchReschedule={batchRescheduleItems}
           onTimeChangeTask={updateTaskTime}
           onWeekChange={changeWeek}
           onSelectDate={setSelectedDate}
