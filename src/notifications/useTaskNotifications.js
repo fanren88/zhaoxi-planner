@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getDesiredTaskNotifications } from "../data/taskNotifications.js";
+import {
+  createNotificationPayload,
+  extractNotificationTarget,
+  planNotificationReconcile,
+  resolveNotificationPermission,
+} from "./notificationReconcile.js";
 
 const NOTIFICATION_PREFS_KEY = "zhaoxi.notification-preferences.v1";
 const NOTIFICATION_IDS_KEY = "zhaoxi.notification-ids.v1";
@@ -43,9 +49,7 @@ export function useTaskNotifications({ dataReady, isTauri, tasksByDate, onNotifi
         if (cancelled) return;
         setPreferences((current) => ({
           ...current,
-          permission: granted
-            ? "granted"
-            : (current.permission === "denied" ? "denied" : "not-granted"),
+          permission: resolveNotificationPermission(current.permission, granted),
         }));
       })
       .catch(() => {});
@@ -62,32 +66,22 @@ export function useTaskNotifications({ dataReady, isTauri, tasksByDate, onNotifi
       try {
         const plugin = await import("@tauri-apps/plugin-notification");
         const previousIds = readDeviceJson(NOTIFICATION_IDS_KEY, []);
-        if (previousIds.length) await plugin.cancel(previousIds);
-        if (
-          cancelled
-          || !preferences.enabled
-          || preferences.permission !== "granted"
-        ) {
-          writeDeviceJson(NOTIFICATION_IDS_KEY, []);
-          return;
-        }
-        const desired = getDesiredTaskNotifications(tasksByDate);
-        for (const item of desired) {
+        const active = preferences.enabled && preferences.permission === "granted";
+        const plan = planNotificationReconcile({
+          desired: active ? getDesiredTaskNotifications(tasksByDate) : [],
+          preferences,
+          previousIds,
+        });
+        if (plan.cancelIds.length) await plugin.cancel(plan.cancelIds);
+        if (cancelled) return;
+        for (const item of plan.send) {
+          const payload = createNotificationPayload(item);
           plugin.sendNotification({
-            id: item.id,
-            title: "朝夕",
-            body: item.title,
-            schedule: plugin.Schedule.at(item.at),
-            sound: "default",
-            autoCancel: true,
-            extra: {
-              source: "zhaoxi-task",
-              taskId: item.taskId,
-              dateKey: item.dateKey,
-            },
+            ...payload,
+            schedule: plugin.Schedule.at(payload.scheduleAt),
           });
         }
-        writeDeviceJson(NOTIFICATION_IDS_KEY, desired.map((item) => item.id));
+        writeDeviceJson(NOTIFICATION_IDS_KEY, plan.storedIds);
       } catch {
         // Notifications are supplemental and must never block task saving.
       }
@@ -115,9 +109,8 @@ export function useTaskNotifications({ dataReady, isTauri, tasksByDate, onNotifi
     let unlisten;
     import("@tauri-apps/plugin-notification")
       .then(({ onAction }) => onAction(async (notification) => {
-        const dateKey = notification.extra?.dateKey;
-        const taskId = notification.extra?.taskId;
-        if (!dateKey || !taskId) return;
+        const target = extractNotificationTarget(notification);
+        if (!target) return;
         const currentWindow = getCurrentWindow();
         try {
           await currentWindow.unminimize();
@@ -126,7 +119,7 @@ export function useTaskNotifications({ dataReady, isTauri, tasksByDate, onNotifi
         } catch {
           // Window may not be ready; ignore.
         }
-        onNotificationClick?.({ dateKey, taskId });
+        onNotificationClick?.(target);
       }))
       .then((cleanup) => {
         unlisten = cleanup;

@@ -6,11 +6,20 @@ import {
   reconcileICloudSync,
   serializeICloudSyncEnvelope,
 } from "../data/icloudSync.js";
+import {
+  createInitialSyncStatus,
+  createSyncGate,
+  getSyncCommitEffects,
+  shouldAttemptICloudSync,
+  statusForSyncError,
+  statusFromInitialContext,
+  SYNC_AFTER_SAVE_DELAY_MS,
+  SYNC_INTERVAL_MS,
+  SYNC_RETRY_DELAY_MS,
+} from "./icloudSyncFlow.js";
 import { isBrowserOnline } from "./icloudSyncStatus.js";
 
 const ICLOUD_SYNC_ENABLED_KEY = "zhaoxi.icloud-sync.enabled.v1";
-const SYNC_INTERVAL_MS = 30_000;
-const SYNC_AFTER_SAVE_DELAY_MS = 1_200;
 
 function readEnabledPreference() {
   try {
@@ -32,16 +41,13 @@ export function useICloudSync({
   saveNow,
 }) {
   const [enabled, setEnabled] = useState(readEnabledPreference);
-  const [status, setStatus] = useState({
-    availability: isTauri ? "checking" : "unsupported",
-    error: "",
-    lastSyncedAt: "",
-    location: "",
-    phase: isBrowserOnline() ? "idle" : "offline",
-  });
+  const [status, setStatus] = useState(() => createInitialSyncStatus({
+    isTauri,
+    online: isBrowserOnline(),
+  }));
   const mountedRef = useRef(true);
-  const syncingRef = useRef(false);
-  const queuedRef = useRef(false);
+  const gateRef = useRef(null);
+  if (!gateRef.current) gateRef.current = createSyncGate();
   const retryTimerRef = useRef(null);
   const afterSaveTimerRef = useRef(null);
   const localChangedAtRef = useRef(new Date().toISOString());
@@ -53,18 +59,13 @@ export function useICloudSync({
   }, []);
 
   const syncNow = useCallback(async () => {
-    if (!isTauri || !dataReady || !enabled) return;
+    if (!shouldAttemptICloudSync({ dataReady, enabled, isTauri })) return;
     if (!isBrowserOnline()) {
       updateStatus({ error: "", phase: "offline" });
       return;
     }
-    if (syncingRef.current) {
-      queuedRef.current = true;
-      return;
-    }
+    if (gateRef.current.tryBegin() === "queue") return;
 
-    syncingRef.current = true;
-    queuedRef.current = false;
     updateStatus({ error: "", phase: "syncing" });
 
     try {
@@ -98,11 +99,12 @@ export function useICloudSync({
         syncState,
       });
 
-      if (result.kind === "pull" || result.kind === "merge") {
+      const effects = getSyncCommitEffects(result);
+      if (effects.includes("restore")) {
         const restored = await restorePlannerSnapshot(result.snapshot);
         if (!restored) throw new Error("iCloud 数据无法保存到本机");
       }
-      if (result.envelope) {
+      if (effects.includes("writeFile")) {
         await invoke("write_icloud_sync_file", {
           contents: serializeICloudSyncEnvelope(result.envelope),
         });
@@ -120,19 +122,10 @@ export function useICloudSync({
         phase: "success",
       });
     } catch (error) {
-      if (!isBrowserOnline()) {
-        updateStatus({ error: "", phase: "offline" });
-      } else {
-        updateStatus({
-          error: error instanceof Error ? error.message : String(error),
-          phase: "error",
-        });
-      }
+      updateStatus(statusForSyncError(error, isBrowserOnline()));
     } finally {
-      syncingRef.current = false;
-      if (queuedRef.current && mountedRef.current) {
-        queuedRef.current = false;
-        retryTimerRef.current = window.setTimeout(syncNow, 500);
+      if (gateRef.current.finish() && mountedRef.current) {
+        retryTimerRef.current = window.setTimeout(syncNow, SYNC_RETRY_DELAY_MS);
       }
     }
   }, [
@@ -176,11 +169,7 @@ export function useICloudSync({
         if (cancelled) return;
         const syncState = parseICloudSyncState(context.stateContents);
         if (syncState?.deviceId) deviceIdRef.current = syncState.deviceId;
-        updateStatus({
-          availability: context.available ? "available" : "unavailable",
-          lastSyncedAt: syncState?.lastSyncedAt || "",
-          location: context.location || "",
-        });
+        updateStatus(statusFromInitialContext(context, syncState));
       })
       .catch((error) => {
         if (cancelled) return;
@@ -197,7 +186,7 @@ export function useICloudSync({
   }, [dataReady, isTauri, updateStatus]);
 
   useEffect(() => {
-    if (!enabled || !dataReady || !isTauri) return undefined;
+    if (!shouldAttemptICloudSync({ dataReady, enabled, isTauri })) return undefined;
 
     syncNow();
     const interval = window.setInterval(syncNow, SYNC_INTERVAL_MS);
@@ -226,7 +215,7 @@ export function useICloudSync({
   useEffect(() => {
     const handlePlannerSaved = () => {
       localChangedAtRef.current = new Date().toISOString();
-      if (!enabled || !dataReady || !isTauri) return;
+      if (!shouldAttemptICloudSync({ dataReady, enabled, isTauri })) return;
       if (afterSaveTimerRef.current) window.clearTimeout(afterSaveTimerRef.current);
       afterSaveTimerRef.current = window.setTimeout(syncNow, SYNC_AFTER_SAVE_DELAY_MS);
     };
