@@ -1,6 +1,6 @@
 [package]
 name = "zhaoxi"
-version = "0.19.0"
+version = "0.20.0"
 description = "A local-first personal planner for macOS"
 authors = ["ZhaoXi"]
 license = ""
