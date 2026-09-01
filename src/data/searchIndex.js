@@ -4,6 +4,11 @@ export const SEARCH_RESULT_LIMIT = 50;
 
 const PERIOD_KINDS = ["week", "month", "year"];
 
+function previewFirstLine(text) {
+  const firstLine = text.split("\n").map((line) => line.trim()).find(Boolean) || "";
+  return firstLine.length > 80 ? `${firstLine.slice(0, 80)}…` : firstLine;
+}
+
 export function buildPlannerSearchIndex({ tasksByDate = {}, plans = {}, goals = [] }) {
   const entries = [];
   for (const [dateKey, tasks] of Object.entries(tasksByDate)) {
@@ -30,6 +35,20 @@ export function buildPlannerSearchIndex({ tasksByDate = {}, plans = {}, goals = 
             period,
             periodKey: plan.periodKey,
             label: plan.title || plan.periodKey,
+          },
+        });
+      }
+      const note = String(plan.note || "");
+      if (note.trim()) {
+        entries.push({
+          title: previewFirstLine(note),
+          titleLower: note.toLowerCase(),
+          completed: false,
+          source: {
+            kind: "period",
+            period,
+            periodKey: plan.periodKey,
+            label: `${plan.title || plan.periodKey} 的备注`,
           },
         });
       }
