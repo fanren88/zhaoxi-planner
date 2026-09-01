@@ -1,12 +1,12 @@
 {
   "name": "zhaoxi",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test src/*.test.js src/data/*.test.js src/notifications/*.test.js src/sync/*.test.js",
+    "test": "node --test src/*.test.js src/data/*.test.js src/notifications/*.test.js src/sync/*.test.js src/views/*.test.js",
     "preview": "vite preview",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",

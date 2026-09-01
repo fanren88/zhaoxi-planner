@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   IconAdjustmentsHorizontal,
   IconArrowsVertical,
+  IconCalendarMonth,
   IconBolt,
   IconCheck,
   IconChevronRight,
@@ -10,11 +11,13 @@ import {
   IconCloudOff,
   IconCommand,
   IconCornerDownLeft,
+  IconLayoutGrid,
   IconDatabaseExport,
   IconDatabaseImport,
   IconDeviceDesktop,
   IconMoon,
   IconPalette,
+  IconPlus,
   IconRefresh,
   IconSearch,
   IconShieldCheck,
@@ -483,8 +486,11 @@ export function SettingsView({
   const shortcutIcons = {
     cancel: IconX,
     confirm: IconCornerDownLeft,
+    "new-task": IconPlus,
     search: IconSearch,
     "search-navigation": IconArrowsVertical,
+    today: IconCalendarMonth,
+    "view-switch": IconLayoutGrid,
   };
   const quickCaptureShortcut = shortcutCatalog.find((shortcut) => shortcut.id === "quick-capture");
   const appShortcuts = shortcutCatalog
@@ -646,7 +652,7 @@ export function SettingsView({
                 <p className="settings-group__label">应用内</p>
                 <div className="settings-panel">
                   {appShortcuts.map((shortcut) => {
-                    const ShortcutIcon = shortcut.icon;
+                    const ShortcutIcon = shortcut.icon || IconCommand;
                     return (
                       <div className="settings-row settings-shortcut-row" key={shortcut.label}>
                         <span className="settings-shortcut-row__icon">
