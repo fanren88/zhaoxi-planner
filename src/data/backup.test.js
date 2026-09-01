@@ -44,6 +44,9 @@ function sampleSnapshot() {
       createdAt: "2026-07-26T08:00:00.000Z",
       updatedAt: "2026-07-26T08:00:00.000Z",
     }],
+    recurrenceRules: [],
+    inboxTasks: [],
+    deletedRecords: [],
     weekReviews: {},
     settings: { showCompletedTasks: true, theme: "auto" },
   };
@@ -90,6 +93,23 @@ test("imports a version 1 backup with an empty category list", () => {
   assert.deepEqual(parsed.snapshot.categories, []);
 });
 
+test("imports a version 2 backup with empty stage-one collections", () => {
+  const oldSnapshot = sampleSnapshot();
+  delete oldSnapshot.recurrenceRules;
+  delete oldSnapshot.inboxTasks;
+  delete oldSnapshot.deletedRecords;
+  const parsed = parsePlannerBackup(JSON.stringify({
+    format: BACKUP_FORMAT,
+    version: 2,
+    exportedAt: "2026-07-26T10:00:00.000Z",
+    data: oldSnapshot,
+  }), sampleSnapshot());
+
+  assert.deepEqual(parsed.snapshot.recurrenceRules, []);
+  assert.deepEqual(parsed.snapshot.inboxTasks, []);
+  assert.deepEqual(parsed.snapshot.deletedRecords, []);
+});
+
 test("rejects dangling category references in version 2 backups", () => {
   const backup = createPlannerBackup(sampleSnapshot());
   backup.data.dailyTasks["2026-07-26"][0].categoryId = "missing";
@@ -105,4 +125,116 @@ test("builds a readable file name and summary", () => {
     goalCount: 1,
     taskCount: 2,
   });
+});
+
+test("v3 backup rejects recurrence rule missing materializedThrough", () => {
+  const backup = createPlannerBackup(sampleSnapshot());
+  backup.data.recurrenceRules = [{
+    id: "rule-1",
+    title: "去健身房",
+    frequency: "weekly",
+    weekdays: [1, 3, 5],
+    startsOn: "2026-07-26",
+    time: "07:00",
+  }];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(backup)), /不完整或已经损坏/);
+});
+
+test("v3 backup rejects weekly rule without weekdays", () => {
+  const backup = createPlannerBackup(sampleSnapshot());
+  backup.data.recurrenceRules = [{
+    id: "rule-1",
+    title: "去健身房",
+    frequency: "weekly",
+    weekdays: [],
+    startsOn: "2026-07-26",
+    materializedThrough: "2027-07-26",
+  }];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(backup)), /不完整或已经损坏/);
+});
+
+test("v3 backup rejects duplicate recurrence rule IDs", () => {
+  const backup = createPlannerBackup(sampleSnapshot());
+  backup.data.recurrenceRules = [
+    {
+      id: "rule-1",
+      title: "去健身房",
+      frequency: "daily",
+      startsOn: "2026-07-26",
+      materializedThrough: "2027-07-26",
+    },
+    {
+      id: "rule-1",
+      title: "重复 ID",
+      frequency: "daily",
+      startsOn: "2026-07-27",
+      materializedThrough: "2027-07-26",
+    },
+  ];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(backup)), /不完整或已经损坏/);
+});
+
+test("v3 backup rejects duplicate inbox task IDs", () => {
+  const backup = createPlannerBackup(sampleSnapshot());
+  backup.data.inboxTasks = [
+    { id: "inbox-1", title: "待安排 1" },
+    { id: "inbox-1", title: "重复 ID" },
+  ];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(backup)), /不完整或已经损坏/);
+});
+
+test("v3 backup rejects duplicate deleted record IDs", () => {
+  const backup = createPlannerBackup(sampleSnapshot());
+  backup.data.deletedRecords = [
+    {
+      id: "deleted:daily-task:task-1",
+      entityType: "daily-task",
+      entityId: "task-1",
+      deletedAt: "2026-07-26T08:00:00.000Z",
+    },
+    {
+      id: "deleted:daily-task:task-1",
+      entityType: "daily-task",
+      entityId: "task-1",
+      deletedAt: "2026-07-27T08:00:00.000Z",
+    },
+  ];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(backup)), /不完整或已经损坏/);
+});
+
+test("v3 backup rejects recurrence rule with malformed time", () => {
+  const backup = createPlannerBackup(sampleSnapshot());
+  backup.data.recurrenceRules = [{
+    id: "rule-1",
+    title: "去健身房",
+    frequency: "daily",
+    startsOn: "2026-07-26",
+    time: "25:99",
+    materializedThrough: "2027-07-26",
+  }];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(backup)), /不完整或已经损坏/);
+});
+
+test("v3 backup rejects recurrence rule with endsOn before startsOn", () => {
+  const backup = createPlannerBackup(sampleSnapshot());
+  backup.data.recurrenceRules = [{
+    id: "rule-1",
+    title: "去健身房",
+    frequency: "daily",
+    startsOn: "2026-07-26",
+    endsOn: "2026-07-25",
+    materializedThrough: "2027-07-26",
+  }];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(backup)), /不完整或已经损坏/);
+});
+
+test("v3 backup rejects deleted record with unknown entityType", () => {
+  const backup = createPlannerBackup(sampleSnapshot());
+  backup.data.deletedRecords = [{
+    id: "deleted:unknown:x",
+    entityType: "unknown",
+    entityId: "x",
+    deletedAt: "2026-07-26T08:00:00.000Z",
+  }];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(backup)), /不完整或已经损坏/);
 });

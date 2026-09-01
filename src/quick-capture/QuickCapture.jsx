@@ -36,6 +36,7 @@ export function QuickCapture() {
   const tauriRuntime = isTauriRuntime();
   const [title, setTitle] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [destination, setDestination] = useState("today");
   const [errorMessage, setErrorMessage] = useState("");
   const [theme, setTheme] = useState(DEFAULT_SETTINGS.theme);
   const inputRef = useRef(null);
@@ -75,6 +76,7 @@ export function QuickCapture() {
         setTitle("");
         setErrorMessage("");
         setSubmitting(false);
+        setDestination("today");
         inputRef.current?.focus();
       }).then((fn) => {
         unlisten = fn;
@@ -112,11 +114,12 @@ export function QuickCapture() {
     setSubmitting(true);
     setErrorMessage("");
     try {
-      const task = await invoke("quick_capture_add_task", {
+      const result = await invoke("quick_capture_add_task", {
         title: trimmed,
         dateKey: toKey(new Date()),
+        destination,
       });
-      await emit("task-added", task);
+      await emit("task-added", result);
       setTitle("");
       await hideWindow();
     } catch (error) {
@@ -150,8 +153,22 @@ export function QuickCapture() {
         {errorMessage ? (
           <span className="quick-capture__error">{errorMessage}</span>
         ) : (
-          <span>回车保存到今天 · Esc 取消</span>
+          <span>回车保存 · Esc 取消</span>
         )}
+        <div className="quick-capture__destination" role="group" aria-label="保存位置">
+          <button
+            aria-pressed={destination === "today"}
+            className={destination === "today" ? "is-active" : ""}
+            onClick={() => setDestination("today")}
+            type="button"
+          >今天</button>
+          <button
+            aria-pressed={destination === "inbox"}
+            className={destination === "inbox" ? "is-active" : ""}
+            onClick={() => setDestination("inbox")}
+            type="button"
+          >待安排</button>
+        </div>
       </div>
     </form>
   );

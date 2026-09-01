@@ -3,7 +3,7 @@ import { normalizePlannerSnapshot } from "./plannerStore.js";
 
 export const ICLOUD_SYNC_FORMAT = "com.zhaoxi.planner.icloud-sync";
 export const ICLOUD_SYNC_STATE_FORMAT = "com.zhaoxi.planner.icloud-sync-state";
-export const ICLOUD_SYNC_VERSION = 2;
+export const ICLOUD_SYNC_VERSION = 3;
 
 const MISSING = Symbol("missing");
 
@@ -109,9 +109,12 @@ export function mergePlannerSnapshots(baseSnapshot, localSnapshot, remoteSnapsho
     preferRemote,
   );
   const referencedCategoryIds = new Set(
-    Object.values(merged?.dailyTasks || {})
-      .flat()
-      .map((task) => task?.categoryId)
+    [
+      ...Object.values(merged?.dailyTasks || {}).flat(),
+      ...(merged?.recurrenceRules || []),
+      ...(merged?.inboxTasks || []),
+    ]
+      .map((item) => item?.categoryId)
       .filter(Boolean),
   );
   const mergedCategories = Array.isArray(merged?.categories) ? merged.categories : [];
@@ -131,6 +134,19 @@ export function mergePlannerSnapshots(baseSnapshot, localSnapshot, remoteSnapsho
     }
   }
   merged.categories = mergedCategories;
+  const recurrenceSources = [
+    ...(localSnapshot?.recurrenceRules || []),
+    ...(remoteSnapshot?.recurrenceRules || []),
+  ];
+  merged.recurrenceRules = (merged.recurrenceRules || []).map((rule) => {
+    const throughDates = recurrenceSources
+      .filter((item) => item.id === rule.id)
+      .map((item) => item.materializedThrough)
+      .filter(Boolean);
+    return throughDates.length
+      ? { ...rule, materializedThrough: throughDates.sort().at(-1) }
+      : rule;
+  });
   return normalizePlannerSnapshot(merged);
 }
 
@@ -142,6 +158,8 @@ export function hasPlannerContent(snapshot) {
     .reduce((count, plan) => count + (plan.tasks?.length || 0), 0);
   return dailyTaskCount > 0
     || periodTaskCount > 0
+    || (snapshot?.inboxTasks || []).length > 0
+    || (snapshot?.recurrenceRules || []).length > 0
     || Object.keys(snapshot?.dailyNotes || {}).length > 0
     || (snapshot?.goals || []).length > 0
     || Object.keys(snapshot?.weekReviews || {}).length > 0;
@@ -191,6 +209,7 @@ export function parseICloudSyncEnvelope(contents) {
     || typeof envelope.deviceId !== "string"
     || !isValidPlannerSnapshot(envelope.data, {
       requireCategories: envelope.version >= 2,
+      requireStageOneCollections: envelope.version >= 3,
     })
   ) {
     throw new Error("iCloud 中的同步数据不完整或已经损坏");

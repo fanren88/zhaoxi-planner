@@ -29,6 +29,7 @@ import {
   IconPalette,
   IconPlus,
   IconRefresh,
+  IconRepeat,
   IconSearch,
   IconSettings,
   IconShieldCheck,
@@ -78,19 +79,44 @@ import {
   reorderLongTermGoals,
   updateLongTermGoal,
 } from "./data/goals.js";
+import {
+  activeTrashRecords,
+  createDeletedRecord,
+  restoreDeletedRecord,
+  upsertDeletedRecord,
+} from "./data/deletedRecords.js";
+import {
+  createInboxTask,
+  scheduleAllInboxTasks,
+  scheduleInboxTask,
+} from "./data/inboxTasks.js";
+import {
+  addMonthsToDateKey,
+  createRecurrenceRule,
+  deleteRecurringSeriesFuture,
+  materializeRecurrences,
+  normalizeRecurrenceRule,
+  recurrenceLabel,
+  restoreRecurringSeries,
+  splitRecurringSeries as splitRecurrenceSeriesPure,
+} from "./data/recurrence.js";
+import { useTaskNotifications } from "./notifications/useTaskNotifications.js";
 import shortcutCatalog from "./data/shortcuts.json";
 import {
-  getNearbyTaskTimeOptions,
+  getSuggestedTaskTime,
   normalizeTaskTime,
   sortTasksByTime,
   TASK_TIME_OPTIONS,
 } from "./data/taskTime.js";
+import {
+  getLocalDateKey,
+  millisecondsUntilNextLocalDay,
+} from "./data/currentDate.js";
 import { getTaskStatistics } from "./data/statistics.js";
 import { SearchOverlay } from "./search/SearchOverlay.jsx";
 import { getICloudSyncPresentation } from "./sync/icloudSyncStatus.js";
 import { useICloudSync } from "./sync/useICloudSync.js";
 
-const TODAY_KEY = toKey(new Date());
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 const MONTHS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
 const CALENDAR_MODES = [
@@ -98,6 +124,7 @@ const CALENDAR_MODES = [
   { key: "month", label: "月" },
   { key: "year", label: "年" },
   { key: "list", label: "列表" },
+  { key: "organizer", label: "整理" },
 ];
 
 const initialTasks = {};
@@ -200,6 +227,9 @@ function usePlannerData() {
     dailyNotes: {},
     periodPlans: initialPlans,
     goals: [],
+    recurrenceRules: [],
+    inboxTasks: [],
+    deletedRecords: [],
     settings: DEFAULT_SETTINGS,
   }), []);
   const initialSnapshot = useMemo(
@@ -210,6 +240,9 @@ function usePlannerData() {
   const [categories, setCategories] = useState(initialSnapshot.categories || []);
   const [plans, setPlans] = useState(initialSnapshot.periodPlans);
   const [goals, setGoals] = useState(initialSnapshot.goals || []);
+  const [recurrenceRules, setRecurrenceRules] = useState(initialSnapshot.recurrenceRules || []);
+  const [inboxTasks, setInboxTasks] = useState(initialSnapshot.inboxTasks || []);
+  const [deletedRecords, setDeletedRecords] = useState(initialSnapshot.deletedRecords || []);
   const [weekReviews, setWeekReviews] = useState(initialSnapshot.weekReviews || {});
   const [settings, setSettings] = useState(initialSnapshot.settings);
   const [saveStatus, setSaveStatus] = useState(tauriRuntime ? "loading" : "saved");
@@ -288,6 +321,9 @@ function usePlannerData() {
     setTasksByDate(snapshot.dailyTasks);
     setPlans(snapshot.periodPlans);
     setGoals(snapshot.goals || []);
+    setRecurrenceRules(snapshot.recurrenceRules || []);
+    setInboxTasks(snapshot.inboxTasks || []);
+    setDeletedRecords(snapshot.deletedRecords || []);
     setWeekReviews(snapshot.weekReviews || {});
     setSettings(snapshot.settings);
     setSaveError("");
@@ -307,6 +343,9 @@ function usePlannerData() {
         dailyNotesRef.current = snapshot.dailyNotes;
         setPlans(snapshot.periodPlans);
         setGoals(snapshot.goals || []);
+        setRecurrenceRules(snapshot.recurrenceRules || []);
+        setInboxTasks(snapshot.inboxTasks || []);
+        setDeletedRecords(snapshot.deletedRecords || []);
         setWeekReviews(snapshot.weekReviews || {});
         setSettings(snapshot.settings);
         readyRef.current = true;
@@ -334,6 +373,9 @@ function usePlannerData() {
       dailyNotes: dailyNotesRef.current,
       periodPlans: plans,
       goals,
+      recurrenceRules,
+      inboxTasks,
+      deletedRecords,
       weekReviews,
       settings,
     };
@@ -346,7 +388,18 @@ function usePlannerData() {
     return () => {
       if (timerRef.current) window.clearTimeout(timerRef.current);
     };
-  }, [categories, goals, plans, saveNow, settings, tasksByDate, weekReviews]);
+  }, [
+    categories,
+    deletedRecords,
+    goals,
+    inboxTasks,
+    plans,
+    recurrenceRules,
+    saveNow,
+    settings,
+    tasksByDate,
+    weekReviews,
+  ]);
 
   useEffect(() => {
     if (!tauriRuntime) {
@@ -388,11 +441,17 @@ function usePlannerData() {
     getPlannerSnapshot,
     dataReady,
     goals,
+    recurrenceRules,
+    inboxTasks,
+    deletedRecords,
     plans,
     saveError,
     saveStatus,
     settings,
     setGoals,
+    setRecurrenceRules,
+    setInboxTasks,
+    setDeletedRecords,
     setCategories,
     setPlans,
     setSettings,
@@ -512,12 +571,48 @@ function offsetDateKey(dateKey, dayOffset) {
   return toKey(date);
 }
 
-function formatOverdueDateLabel(dateKey) {
+function formatOverdueDateLabel(dateKey, todayKey) {
   const date = parseKey(dateKey);
   const dateLabel = `${date.getMonth() + 1}月${date.getDate()}日`;
-  if (dateKey === offsetDateKey(TODAY_KEY, -1)) return `昨天 · ${dateLabel}`;
-  if (dateKey >= offsetDateKey(TODAY_KEY, -7)) return `最近 7 天 · ${dateLabel}`;
+  if (dateKey === offsetDateKey(todayKey, -1)) return `昨天 · ${dateLabel}`;
+  if (dateKey >= offsetDateKey(todayKey, -7)) return `最近 7 天 · ${dateLabel}`;
   return `更早 · ${dateLabel}`;
+}
+
+function useCurrentDateKey() {
+  const [todayKey, setTodayKey] = useState(() => getLocalDateKey());
+
+  useEffect(() => {
+    let midnightTimer;
+
+    const scheduleMidnightRefresh = () => {
+      if (midnightTimer) window.clearTimeout(midnightTimer);
+      midnightTimer = window.setTimeout(() => {
+        setTodayKey(getLocalDateKey());
+        scheduleMidnightRefresh();
+      }, millisecondsUntilNextLocalDay());
+    };
+
+    const refreshToday = () => {
+      setTodayKey(getLocalDateKey());
+      scheduleMidnightRefresh();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") refreshToday();
+    };
+
+    scheduleMidnightRefresh();
+    window.addEventListener("focus", refreshToday);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      if (midnightTimer) window.clearTimeout(midnightTimer);
+      window.removeEventListener("focus", refreshToday);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
+  return todayKey;
 }
 
 function SaveStatus({ className, error, onRetry, status }) {
@@ -578,7 +673,13 @@ function useDismissiblePopover(open, containerRef, setOpen, layerRef = null) {
   }, [containerRef, layerRef, open, setOpen]);
 }
 
-function useAnchoredPopover(open, triggerRef, layerRef) {
+function useAnchoredPopover(
+  open,
+  triggerRef,
+  layerRef,
+  align = "end",
+  boundarySelector = "",
+) {
   const [position, setPosition] = useState({ visibility: "hidden" });
 
   useLayoutEffect(() => {
@@ -593,9 +694,24 @@ function useAnchoredPopover(open, triggerRef, layerRef) {
       const gap = 5;
       const triggerRect = trigger.getBoundingClientRect();
       const layerRect = layer.getBoundingClientRect();
+      const boundaryRect = boundarySelector
+        ? trigger.closest(boundarySelector)?.getBoundingClientRect()
+        : null;
+      const minimumLeft = boundaryRect
+        ? Math.max(margin, boundaryRect.left + margin)
+        : margin;
+      const maximumLeft = boundaryRect
+        ? Math.min(
+          window.innerWidth - layerRect.width - margin,
+          boundaryRect.right - layerRect.width - margin,
+        )
+        : window.innerWidth - layerRect.width - margin;
+      const preferredLeft = align === "start"
+        ? triggerRect.left
+        : triggerRect.right - layerRect.width;
       const left = Math.min(
-        window.innerWidth - layerRect.width - margin,
-        Math.max(margin, triggerRect.right - layerRect.width),
+        maximumLeft,
+        Math.max(minimumLeft, preferredLeft),
       );
       const roomBelow = window.innerHeight - triggerRect.bottom - margin;
       const opensAbove = roomBelow < layerRect.height + gap;
@@ -609,7 +725,7 @@ function useAnchoredPopover(open, triggerRef, layerRef) {
       setPosition({
         left,
         top,
-        transformOrigin: opensAbove ? "bottom right" : "top right",
+        transformOrigin: `${opensAbove ? "bottom" : "top"} ${align === "start" ? "left" : "right"}`,
         visibility: "visible",
       });
     }
@@ -622,17 +738,14 @@ function useAnchoredPopover(open, triggerRef, layerRef) {
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [layerRef, open, triggerRef]);
+  }, [align, boundarySelector, layerRef, open, triggerRef]);
 
   return position;
 }
 
-function getNearestHalfHour(value) {
+function getNearestHalfHour(value, fallbackTime = getSuggestedTaskTime()) {
   const normalizedTime = normalizeTaskTime(value);
-  const now = new Date();
-  const [hour, minute] = normalizedTime
-    ? normalizedTime.split(":").map(Number)
-    : [now.getHours(), now.getMinutes()];
+  const [hour, minute] = (normalizedTime || fallbackTime).split(":").map(Number);
   const optionIndex = Math.min(
     TASK_TIME_OPTIONS.length - 1,
     Math.max(0, Math.round((hour * 60 + minute) / 30)),
@@ -650,13 +763,16 @@ function TaskTimePicker({
   value,
 }) {
   const normalizedTime = normalizeTaskTime(value);
-  const [draft, setDraft] = useState(normalizedTime);
+  const suggestedTimeRef = useRef(normalizedTime || getSuggestedTaskTime());
+  const suggestedTime = suggestedTimeRef.current;
+  const [draft, setDraft] = useState(normalizedTime || suggestedTime);
+  const inputRef = useRef(null);
   const optionRefs = useRef(new Map());
-  const scrollTarget = useRef(getNearestHalfHour(normalizedTime));
+  const scrollTarget = useRef(getNearestHalfHour(normalizedTime, suggestedTime));
 
   useEffect(() => {
-    setDraft(normalizedTime);
-  }, [normalizedTime]);
+    setDraft(normalizedTime || suggestedTime);
+  }, [normalizedTime, suggestedTime]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -664,9 +780,10 @@ function TaskTimePicker({
         block: "center",
         behavior: "auto",
       });
+      if (autoFocus) inputRef.current?.select();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, []);
+  }, [autoFocus]);
 
   function handleDraftChange(event) {
     const nextDraft = event.target.value;
@@ -679,7 +796,8 @@ function TaskTimePicker({
     <div className={`time-picker ${compact ? "is-compact" : ""}`}>
       <div className="time-picker__options" role="listbox" aria-label="每 30 分钟的时间选项">
         {options.map((option) => {
-          const selected = option === normalizedTime;
+          const selected = option === normalizedTime
+            || (!normalizedTime && option === suggestedTime);
           return (
             <button
               aria-selected={selected}
@@ -712,6 +830,7 @@ function TaskTimePicker({
           onChange={handleDraftChange}
           pattern="[0-2][0-9]:[0-5][0-9]"
           placeholder="HH:mm"
+          ref={inputRef}
           type="text"
           value={draft}
         />
@@ -722,6 +841,54 @@ function TaskTimePicker({
         ) : <span aria-hidden="true" />}
       </div>
     </div>
+  );
+}
+
+function AnchoredTaskTimePopover({
+  align = "end",
+  ariaLabel,
+  containerRef,
+  inputLabel,
+  onChange,
+  onClear,
+  onClose,
+  open,
+  triggerRef,
+  value,
+}) {
+  const layerRef = useRef(null);
+  const normalizedTime = normalizeTaskTime(value);
+  const suggestedTimeRef = useRef(getSuggestedTaskTime());
+  const suggestedTime = suggestedTimeRef.current;
+  const position = useAnchoredPopover(open, triggerRef, layerRef, align, ".day-panel");
+
+  useDismissiblePopover(open, containerRef, onClose, layerRef);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div
+      className="task-time-popover is-floating"
+      ref={layerRef}
+      role="dialog"
+      aria-label={ariaLabel}
+      style={position}
+    >
+      <header className="task-time-popover__header">
+        <strong>具体时间</strong>
+        <span className={normalizedTime ? "has-value" : ""}>
+          {normalizedTime || `建议 ${suggestedTime}`}
+        </span>
+      </header>
+      <TaskTimePicker
+        autoFocus
+        inputLabel={inputLabel}
+        onChange={onChange}
+        onClear={onClear}
+        value={normalizedTime}
+      />
+    </div>,
+    document.body,
   );
 }
 
@@ -785,7 +952,7 @@ function CategoryPicker({
         title={selectedCategory ? `类别：${selectedCategory.name}` : "设置类别"}
         type="button"
       >
-        <IconTag size={16} stroke={1.65} aria-hidden="true" />
+        <IconTag size={showLabel ? 18 : 16} stroke={1.65} aria-hidden="true" />
         {showLabel ? <span>{selectedCategory?.name || "类别"}</span> : null}
       </button>
       {open ? (
@@ -852,10 +1019,14 @@ function TaskCheck({
   onCreateCategory,
   onKeep,
   onMove,
+  onRecurrenceChange,
   onReschedule,
   onTimeChange,
   onToggle,
+  recurrence,
+  recurrenceRule,
   time,
+  todayKey,
 }) {
   const [editing, setEditing] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -868,6 +1039,7 @@ function TaskCheck({
   const rescheduleButtonRef = useRef(null);
   const reschedulePopoverRef = useRef(null);
   const rescheduleWrapRef = useRef(null);
+  const timeButtonRef = useRef(null);
   const timeWrapRef = useRef(null);
   const normalizedTime = normalizeTaskTime(time);
   const selectedCategory = categories.find((category) => category.id === categoryId);
@@ -876,15 +1048,12 @@ function TaskCheck({
     rescheduleButtonRef,
     reschedulePopoverRef,
   );
-  const nearbyTimeOptions = getNearbyTaskTimeOptions(normalizedTime);
-
   useDismissiblePopover(
     rescheduleOpen,
     rescheduleWrapRef,
     setRescheduleOpen,
     reschedulePopoverRef,
   );
-  useDismissiblePopover(timeOpen, timeWrapRef, setTimeOpen);
 
   useEffect(() => {
     if (!rescheduleOpen) setRescheduleTimeOpen(false);
@@ -962,7 +1131,7 @@ function TaskCheck({
       <span className="drag-handle" title={onMove ? "拖动排序" : undefined}>
         {onMove ? <IconGripVertical size={16} stroke={1.5} aria-hidden="true" /> : null}
       </span>
-      <div className={`task-row ${completed ? "is-complete" : ""} ${normalizedTime ? "has-time-control" : ""} ${selectedCategory ? "has-category" : ""}`}>
+      <div className={`task-row ${completed ? "is-complete" : ""} ${normalizedTime ? "has-time-control" : ""} ${selectedCategory ? "has-category" : ""} ${recurrence ? "has-recurrence" : ""}`}>
         <button
           aria-label={`${completed ? "标记为未完成" : "标记为已完成"}：${label}`}
           className="task-toggle-button"
@@ -982,27 +1151,32 @@ function TaskCheck({
                 aria-label={`${normalizedTime ? "修改" : "添加"}任务时间：${label}`}
                 className="task-time-button"
                 onClick={() => setTimeOpen((current) => !current)}
+                ref={timeButtonRef}
                 title={normalizedTime ? `时间 ${normalizedTime}，点击修改` : "添加具体时间"}
                 type="button"
               >
                 {normalizedTime}
               </button>
             ) : <span className="task-time-label">{normalizedTime}</span>}
-            {timeOpen ? (
-              <div className="task-time-popover" role="dialog" aria-label={`设置“${label}”的时间`}>
-                <TaskTimePicker
-                  autoFocus
-                  onChange={(nextTime) => {
-                    onTimeChange(nextTime);
-                    setTimeOpen(false);
-                  }}
-                  onClear={() => {
-                    onTimeChange("");
-                    setTimeOpen(false);
-                  }}
-                  value={normalizedTime}
-                />
-              </div>
+            {onTimeChange ? (
+              <AnchoredTaskTimePopover
+                align="start"
+                ariaLabel={`设置“${label}”的时间`}
+                containerRef={timeWrapRef}
+                inputLabel={`直接输入“${label}”的时间`}
+                onChange={(nextTime) => {
+                  onTimeChange(nextTime);
+                  setTimeOpen(false);
+                }}
+                onClear={() => {
+                  onTimeChange("");
+                  setTimeOpen(false);
+                }}
+                onClose={setTimeOpen}
+                open={timeOpen}
+                triggerRef={timeButtonRef}
+                value={normalizedTime}
+              />
             ) : null}
           </div>
         ) : null}
@@ -1038,6 +1212,19 @@ function TaskCheck({
             value={categoryId}
           />
         ) : null}
+        {recurrence && recurrenceRule && onRecurrenceChange ? (
+          <RecurrenceRuleEditor
+            dateKey={recurrenceRule.occurrenceDate || recurrenceRule.startsOn}
+            label={label}
+            onSave={onRecurrenceChange}
+            rule={recurrenceRule}
+          />
+        ) : recurrence ? (
+          <span className="task-recurrence-label" title={recurrence}>
+            <IconRepeat size={14} stroke={1.65} aria-hidden="true" />
+            {recurrence}
+          </span>
+        ) : null}
       </div>
       <div className="task-row-actions">
         {onCategoryChange && !selectedCategory ? (
@@ -1070,49 +1257,22 @@ function TaskCheck({
                 aria-label={`调整“${label}”的日期`}
                 style={reschedulePosition}
               >
-                <button onClick={() => { onReschedule(TODAY_KEY); setRescheduleOpen(false); }} type="button">移到今天</button>
-                <button onClick={() => { onReschedule(offsetDateKey(TODAY_KEY, 1)); setRescheduleOpen(false); }} type="button">移到明天</button>
-                {onKeep ? (
-                  <button onClick={() => { onKeep(); setRescheduleOpen(false); }} type="button">保留原日期</button>
-                ) : null}
-                <label>
-                  <span>选择日期</span>
-                  <input
-                    aria-label="选择新的任务日期"
-                    onChange={(event) => {
-                      if (!event.target.value) return;
-                      onReschedule(event.target.value);
-                      setRescheduleOpen(false);
-                    }}
-                    type="date"
-                  />
-                </label>
-                {onTimeChange ? (
-                  <button
-                    aria-expanded={rescheduleTimeOpen}
-                    className="reschedule-time-trigger"
-                    onClick={() => setRescheduleTimeOpen((current) => !current)}
-                    type="button"
-                  >
-                    <span>
-                      <IconClock size={16} stroke={1.55} aria-hidden="true" />
-                      具体时间
-                    </span>
-                    <span className={normalizedTime ? "has-value" : ""}>
-                      {normalizedTime || "未设置"}
-                      <IconChevronLeft size={15} stroke={1.55} aria-hidden="true" />
-                    </span>
-                  </button>
-                ) : null}
                 {onTimeChange && rescheduleTimeOpen ? (
-                  <div
-                    className="reschedule-time-flyout"
-                    role="dialog"
-                    aria-label={`设置“${label}”的具体时间`}
-                  >
+                  <div className="reschedule-time-panel">
+                    <button
+                      aria-label="返回日期调整"
+                      className="reschedule-time-back"
+                      onClick={() => setRescheduleTimeOpen(false)}
+                      type="button"
+                    >
+                      <IconChevronLeft size={16} stroke={1.6} aria-hidden="true" />
+                      <span>具体时间</span>
+                      <small className={normalizedTime ? "has-value" : ""}>
+                        {normalizedTime || "未设置"}
+                      </small>
+                    </button>
                     <TaskTimePicker
                       autoFocus
-                      compact
                       inputLabel={`直接输入“${label}”的时间`}
                       onChange={(nextTime) => {
                         onTimeChange(nextTime);
@@ -1122,11 +1282,47 @@ function TaskCheck({
                         onTimeChange("");
                         setRescheduleOpen(false);
                       }}
-                      options={nearbyTimeOptions}
                       value={normalizedTime}
                     />
                   </div>
-                ) : null}
+                ) : (
+                  <>
+                    <button onClick={() => { onReschedule(todayKey); setRescheduleOpen(false); }} type="button">移到今天</button>
+                    <button onClick={() => { onReschedule(offsetDateKey(todayKey, 1)); setRescheduleOpen(false); }} type="button">移到明天</button>
+                    {onKeep ? (
+                      <button onClick={() => { onKeep(); setRescheduleOpen(false); }} type="button">保留原日期</button>
+                    ) : null}
+                    <label>
+                      <span>选择日期</span>
+                      <input
+                        aria-label="选择新的任务日期"
+                        onChange={(event) => {
+                          if (!event.target.value) return;
+                          onReschedule(event.target.value);
+                          setRescheduleOpen(false);
+                        }}
+                        type="date"
+                      />
+                    </label>
+                    {onTimeChange ? (
+                      <button
+                        aria-expanded={false}
+                        className="reschedule-time-trigger"
+                        onClick={() => setRescheduleTimeOpen(true)}
+                        type="button"
+                      >
+                        <span>
+                          <IconClock size={16} stroke={1.55} aria-hidden="true" />
+                          具体时间
+                        </span>
+                        <span className={normalizedTime ? "has-value" : ""}>
+                          {normalizedTime || "未设置"}
+                          <IconChevronRight size={15} stroke={1.55} aria-hidden="true" />
+                        </span>
+                      </button>
+                    ) : null}
+                  </>
+                )}
               </div>,
               document.body,
             ) : null}
@@ -1196,6 +1392,102 @@ function YearCalendarView({ monthDate, onOpenMonth, onSelectDate, selectedDate, 
   );
 }
 
+function OrganizerView({
+  categories,
+  inboxTasks,
+  onCategoryChangeTask,
+  onCreateCategory,
+  onDeleteInboxTask,
+  onDeleteTask,
+  onEditInboxTask,
+  onEditTask,
+  onKeepOverdue,
+  onRecurrenceChange,
+  onRescheduleTask,
+  onScheduleInboxTask,
+  onToggleTask,
+  overdueGroups,
+  recurrenceRules,
+  todayKey,
+}) {
+  const recurrenceRuleMap = new Map(recurrenceRules.map((rule) => [rule.id, rule]));
+  const overdueTotal = overdueGroups.reduce((total, [, tasks]) => total + tasks.length, 0);
+  const hasContent = overdueTotal > 0 || inboxTasks.length > 0;
+
+  return (
+    <div className="organizer-view" aria-label="待整理任务">
+      {!hasContent ? (
+        <div className="calendar-list-empty">没有待整理的任务。</div>
+      ) : (
+        <>
+          {overdueGroups.length ? (
+            <section className="organizer-section" aria-label="过期未完成">
+              <header className="organizer-section-heading">
+                <strong>过期未完成</strong>
+                <small>{overdueTotal} 项</small>
+              </header>
+              {overdueGroups.map(([dateKey, tasks]) => (
+                <div className="organizer-date-group" key={dateKey}>
+                  <span className="organizer-date">{formatOverdueDateLabel(dateKey, todayKey)}</span>
+                  {tasks.map((task) => (
+                    <TaskCheck
+                      categories={categories}
+                      categoryId={task.categoryId}
+                      completed={false}
+                      expandable
+                      id={task.id}
+                      key={task.id}
+                      label={task.title}
+                      onCategoryChange={(categoryId) => onCategoryChangeTask(dateKey, task.id, categoryId)}
+                      onCreateCategory={onCreateCategory}
+                      onDelete={() => onDeleteTask(dateKey, task.id)}
+                      onEdit={(title) => onEditTask(dateKey, task.id, title)}
+                      onKeep={() => onKeepOverdue(dateKey, task.id)}
+                      onRecurrenceChange={(updates) => onRecurrenceChange(dateKey, task.id, updates)}
+                      onReschedule={(targetDateKey) => onRescheduleTask(dateKey, task.id, targetDateKey)}
+                      onTimeChange={(time) => onTimeChangeTask(dateKey, task.id, time)}
+                      onToggle={() => onToggleTask(dateKey, task.id)}
+                      recurrence={task.recurrenceId
+                        ? recurrenceLabel(recurrenceRuleMap.get(task.recurrenceId))
+                        : undefined}
+                      recurrenceRule={task.recurrenceId
+                        ? { ...recurrenceRuleMap.get(task.recurrenceId), occurrenceDate: task.occurrenceDate || dateKey }
+                        : undefined}
+                      time={task.time}
+                      todayKey={todayKey}
+                    />
+                  ))}
+                </div>
+              ))}
+            </section>
+          ) : null}
+          {inboxTasks.length ? (
+            <section className="organizer-section" aria-label="待安排">
+              <header className="organizer-section-heading">
+                <strong>待安排</strong>
+                <small>{inboxTasks.length} 项</small>
+              </header>
+              <div className="organizer-inbox-list">
+                {inboxTasks.map((task) => (
+                  <InboxTaskRow
+                    categories={categories}
+                    key={task.id}
+                    onDelete={() => onDeleteInboxTask(task.id)}
+                    onEdit={(title) => onEditInboxTask(task.id, title)}
+                    onSchedule={(targetDateKey) => onScheduleInboxTask(task.id, targetDateKey)}
+                    task={task}
+                    todayKey={todayKey}
+                  />
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
 function ListCalendarView({
   categories,
   filter,
@@ -1206,12 +1498,15 @@ function ListCalendarView({
   onEditTask,
   onFilterChange,
   onMoveTask,
+  onRecurrenceChange,
   onRescheduleTask,
   onSelectDate,
   onTimeChangeTask,
   onToggleTask,
   selectedDate,
+  recurrenceRules,
   tasksByDate,
+  todayKey,
 }) {
   const groups = getCalendarListGroups({
     filter,
@@ -1219,6 +1514,7 @@ function ListCalendarView({
     tasksByDate,
   });
   const selectedKey = toKey(selectedDate);
+  const recurrenceRuleMap = new Map(recurrenceRules.map((rule) => [rule.id, rule]));
   const scopeLabel = `${monthDate.getFullYear()}年${monthDate.getMonth() + 1}月`;
 
   return (
@@ -1273,10 +1569,18 @@ function ListCalendarView({
                   onDelete={() => onDeleteTask(dateKey, task.id)}
                   onEdit={(title) => onEditTask(dateKey, task.id, title)}
                   onMove={(sourceId, targetId) => onMoveTask(dateKey, sourceId, targetId)}
+                  onRecurrenceChange={(updates) => onRecurrenceChange(dateKey, task.id, updates)}
                   onReschedule={(targetDateKey) => onRescheduleTask(dateKey, task.id, targetDateKey)}
                   onTimeChange={(time) => onTimeChangeTask(dateKey, task.id, time)}
                   onToggle={() => onToggleTask(dateKey, task.id)}
+                  recurrence={task.recurrenceId
+                    ? recurrenceLabel(recurrenceRuleMap.get(task.recurrenceId))
+                    : undefined}
+                  recurrenceRule={task.recurrenceId
+                    ? { ...recurrenceRuleMap.get(task.recurrenceId), occurrenceDate: task.occurrenceDate || dateKey }
+                    : undefined}
                   time={task.time}
+                  todayKey={todayKey}
                 />
               ))}
             </div>
@@ -1291,22 +1595,369 @@ function ListCalendarView({
   );
 }
 
+const RECURRENCE_OPTIONS = [
+  { id: "", label: "不重复" },
+  { id: "daily", label: "每天" },
+  { id: "weekdays", label: "每个工作日" },
+  { id: "weekly", label: "每周" },
+  { id: "monthly", label: "每月同一天" },
+  { id: "yearly", label: "每年同一月日" },
+];
+
+function RecurrencePicker({ dateKey, onChange, value }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+  useDismissiblePopover(open, wrapRef, setOpen);
+  const current = value || { frequency: "", weekdays: [], endsOn: "" };
+  const selected = RECURRENCE_OPTIONS.find((option) => option.id === current.frequency);
+  const initialWeekday = (() => {
+    const day = parseKey(dateKey).getDay();
+    return day === 0 ? 7 : day;
+  })();
+
+  function setFrequency(frequency) {
+    onChange({
+      ...current,
+      frequency,
+      weekdays: frequency === "weekly" && !current.weekdays?.length
+        ? [initialWeekday]
+        : (current.weekdays || []),
+    });
+  }
+
+  function toggleWeekday(day) {
+    const weekdays = current.weekdays?.includes(day)
+      ? current.weekdays.filter((item) => item !== day)
+      : [...(current.weekdays || []), day].sort((left, right) => left - right);
+    if (weekdays.length) onChange({ ...current, weekdays });
+  }
+
+  return (
+    <div className="recurrence-picker" ref={wrapRef}>
+      <button
+        aria-expanded={open}
+        aria-label={`重复：${selected?.label || "不重复"}`}
+        className={`task-composer__repeat${current.frequency ? " has-value" : ""}`}
+        onClick={() => setOpen((shown) => !shown)}
+        title={selected?.label || "设置重复"}
+        type="button"
+      >
+        <IconRepeat size={18} stroke={1.6} aria-hidden="true" />
+        <span>{current.frequency ? selected?.label : "重复"}</span>
+      </button>
+      {open ? (
+        <div className="recurrence-popover" role="dialog" aria-label="设置重复周期">
+          <div className="recurrence-popover__options">
+            {RECURRENCE_OPTIONS.map((option) => (
+              <button
+                aria-pressed={current.frequency === option.id}
+                className={current.frequency === option.id ? "is-selected" : ""}
+                key={option.id || "none"}
+                onClick={() => setFrequency(option.id)}
+                type="button"
+              >
+                <span>{option.label}</span>
+                {current.frequency === option.id
+                  ? <IconCheck size={15} stroke={2} aria-hidden="true" />
+                  : null}
+              </button>
+            ))}
+          </div>
+          {current.frequency === "weekly" ? (
+            <div className="recurrence-weekdays" role="group" aria-label="每周重复日">
+              {WEEKDAYS.map((label, index) => {
+                const day = index + 1;
+                return (
+                  <button
+                    aria-pressed={current.weekdays?.includes(day)}
+                    className={current.weekdays?.includes(day) ? "is-selected" : ""}
+                    key={label}
+                    onClick={() => toggleWeekday(day)}
+                    type="button"
+                  >{label}</button>
+                );
+              })}
+            </div>
+          ) : null}
+          {current.frequency ? (
+            <label className="recurrence-end">
+              <span>结束日期</span>
+              <input
+                min={dateKey}
+                onChange={(event) => onChange({ ...current, endsOn: event.target.value })}
+                type="date"
+                value={current.endsOn || ""}
+              />
+              {current.endsOn ? (
+                <button
+                  aria-label="清除结束日期"
+                  onClick={() => onChange({ ...current, endsOn: "" })}
+                  type="button"
+                >
+                  <IconX size={15} stroke={1.8} aria-hidden="true" />
+                </button>
+              ) : <small>永不结束</small>}
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RecurrenceRuleEditor({ dateKey, label, onSave, rule }) {
+  const [open, setOpen] = useState(false);
+  const [rendered, setRendered] = useState(false);
+  const [draft, setDraft] = useState(() => ({
+    frequency: rule.frequency,
+    weekdays: rule.weekdays || [],
+    endsOn: rule.endsOn || "",
+  }));
+  const wrapRef = useRef(null);
+  const triggerRef = useRef(null);
+  const popoverRef = useRef(null);
+  const position = useAnchoredPopover(open, triggerRef, popoverRef);
+  const currentWeekday = (() => {
+    const day = parseKey(dateKey).getDay();
+    return day === 0 ? 7 : day;
+  })();
+  const labelText = recurrenceLabel(rule);
+
+  useDismissiblePopover(open, wrapRef, setOpen, popoverRef);
+
+  useEffect(() => {
+    if (open || !rendered) return undefined;
+    const timer = window.setTimeout(() => setRendered(false), 280);
+    return () => window.clearTimeout(timer);
+  }, [open, rendered]);
+
+  useEffect(() => {
+    if (open) return;
+    setDraft({
+      frequency: rule.frequency,
+      weekdays: rule.weekdays || [],
+      endsOn: rule.endsOn || "",
+    });
+  }, [open, rule]);
+
+  function showEditor() {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    setDraft({
+      frequency: rule.frequency,
+      weekdays: rule.weekdays || [],
+      endsOn: rule.endsOn || "",
+    });
+    setRendered(true);
+    window.requestAnimationFrame(() => setOpen(true));
+  }
+
+  function setFrequency(frequency) {
+    setDraft((current) => ({
+      ...current,
+      frequency,
+      weekdays: frequency === "weekly" && !current.weekdays.length
+        ? [currentWeekday]
+        : current.weekdays,
+    }));
+  }
+
+  function toggleWeekday(day) {
+    setDraft((current) => {
+      const weekdays = current.weekdays.includes(day)
+        ? current.weekdays.filter((item) => item !== day)
+        : [...current.weekdays, day].sort((left, right) => left - right);
+      return weekdays.length ? { ...current, weekdays } : current;
+    });
+  }
+
+  function saveChanges() {
+    onSave({
+      frequency: draft.frequency,
+      weekdays: draft.frequency === "weekly" ? draft.weekdays : [],
+      endsOn: draft.endsOn || undefined,
+    });
+    setOpen(false);
+    window.requestAnimationFrame(() => triggerRef.current?.focus());
+  }
+
+  return (
+    <div className="recurrence-editor" ref={wrapRef}>
+      <button
+        aria-expanded={open}
+        aria-label={`编辑重复规则：${labelText}`}
+        className="task-recurrence-label is-editable"
+        onClick={showEditor}
+        ref={triggerRef}
+        title={`${labelText}，点击编辑`}
+        type="button"
+      >
+        <IconRepeat size={14} stroke={1.65} aria-hidden="true" />
+        {labelText}
+      </button>
+      {rendered ? createPortal(
+        <div
+          aria-label={`编辑“${label}”的重复规则`}
+          aria-modal="false"
+          className={`recurrence-popover recurrence-edit-popover${open ? " is-open" : ""}`}
+          ref={popoverRef}
+          role="dialog"
+          style={position}
+        >
+          <header className="recurrence-edit-popover__header">
+            <strong>编辑重复规则</strong>
+            <span>从 {formatDayLabel(dateKey)} 起生效，过去记录不变。</span>
+          </header>
+          <div className="recurrence-popover__options">
+            {RECURRENCE_OPTIONS.filter((option) => option.id).map((option) => (
+              <button
+                aria-pressed={draft.frequency === option.id}
+                className={draft.frequency === option.id ? "is-selected" : ""}
+                key={option.id}
+                onClick={() => setFrequency(option.id)}
+                type="button"
+              >
+                <span>{option.label}</span>
+                {draft.frequency === option.id
+                  ? <IconCheck size={15} stroke={2} aria-hidden="true" />
+                  : null}
+              </button>
+            ))}
+          </div>
+          {draft.frequency === "weekly" ? (
+            <div className="recurrence-weekdays" role="group" aria-label="每周重复日">
+              {WEEKDAYS.map((weekdayLabel, index) => {
+                const day = index + 1;
+                return (
+                  <button
+                    aria-label={`星期${weekdayLabel}`}
+                    aria-pressed={draft.weekdays.includes(day)}
+                    className={draft.weekdays.includes(day) ? "is-selected" : ""}
+                    key={weekdayLabel}
+                    onClick={() => toggleWeekday(day)}
+                    type="button"
+                  >{weekdayLabel}</button>
+                );
+              })}
+            </div>
+          ) : null}
+          <label className="recurrence-end">
+            <span>结束日期</span>
+            <input
+              aria-label="重复结束日期"
+              min={dateKey}
+              onChange={(event) => setDraft((current) => ({
+                ...current,
+                endsOn: event.target.value,
+              }))}
+              type="date"
+              value={draft.endsOn}
+            />
+            {draft.endsOn ? (
+              <button
+                aria-label="清除结束日期"
+                onClick={() => setDraft((current) => ({ ...current, endsOn: "" }))}
+                type="button"
+              >
+                <IconX size={15} stroke={1.8} aria-hidden="true" />
+              </button>
+            ) : <small>永不结束</small>}
+          </label>
+          <footer className="recurrence-edit-popover__actions">
+            <button className="is-secondary" onClick={() => setOpen(false)} type="button">取消</button>
+            <button className="is-primary" onClick={saveChanges} type="button">保存</button>
+          </footer>
+        </div>,
+        document.body,
+      ) : null}
+    </div>
+  );
+}
+
+function InboxTaskRow({ categories, onDelete, onEdit, onSchedule, task, todayKey }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(task.title);
+  return (
+    <div className="inbox-task-row">
+      <IconCircle size={18} stroke={1.35} aria-hidden="true" />
+      {editing ? (
+        <input
+          aria-label={`编辑待安排任务：${task.title}`}
+          autoFocus
+          onBlur={() => {
+            const title = draft.trim();
+            setEditing(false);
+            if (title && title !== task.title) onEdit(title);
+          }}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.currentTarget.blur();
+            if (event.key === "Escape") {
+              setDraft(task.title);
+              setEditing(false);
+            }
+          }}
+          value={draft}
+        />
+      ) : (
+        <button className="inbox-task-row__title" onClick={() => setEditing(true)} type="button">
+          {task.title}
+        </button>
+      )}
+      {task.categoryId ? (
+        <span className="inbox-task-row__category">
+          {categories.find((category) => category.id === task.categoryId)?.name}
+        </span>
+      ) : null}
+      <div className="inbox-task-row__actions">
+        <button onClick={() => onSchedule(todayKey)} type="button">今天</button>
+        <button onClick={() => onSchedule(offsetDateKey(todayKey, 1))} type="button">明天</button>
+        <label>
+          <span className="sr-only">指定日期</span>
+          <input
+            aria-label={`安排“${task.title}”到指定日期`}
+            onChange={(event) => event.target.value && onSchedule(event.target.value)}
+            type="date"
+          />
+          <IconCalendarEvent size={16} stroke={1.55} aria-hidden="true" />
+        </label>
+        <button aria-label={`删除待安排任务：${task.title}`} onClick={onDelete} type="button">
+          <IconTrash size={16} stroke={1.55} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function CalendarView({
   categories,
+  inboxTasks,
+  pendingFocusTaskId,
+  recurrenceRules,
   monthDate,
   selectedDate,
   tasksByDate,
+  todayKey,
   onSelectDate,
   onMonthChange,
   onWeekChange,
   onJumpToMonth,
   onCategoryChangeTask,
+  onClearPendingFocus,
   onCreateCategory,
   onDeleteTask,
   onEditTask,
   onKeepOverdue,
   onMoveTask,
   onMoveAllOverdue,
+  onRecurrenceChange,
+  onAddInboxTask,
+  onDeleteInboxTask,
+  onEditInboxTask,
+  onScheduleAllInbox,
+  onScheduleInboxTask,
   onRescheduleTask,
   onTimeChangeTask,
   onToday,
@@ -1324,20 +1975,36 @@ function CalendarView({
     (task) => showCompletedTasks || !task.completed,
   ));
   const overdueGroups = useMemo(
-    () => getPendingOverdueGroups(tasksByDate, TODAY_KEY)
+    () => getPendingOverdueGroups(tasksByDate, todayKey)
       .map(([dateKey, tasks]) => [dateKey, sortTasksByTime(tasks)]),
-    [tasksByDate],
+    [tasksByDate, todayKey],
   );
   const overdueCount = overdueGroups.reduce((total, [, tasks]) => total + tasks.length, 0);
+  const organizerCount = overdueCount + inboxTasks.length;
   const selectedLabel = formatDay(selectedDate);
+  const recurrenceLabels = useMemo(
+    () => new Map(recurrenceRules.map((rule) => [rule.id, recurrenceLabel(rule)])),
+    [recurrenceRules],
+  );
+  const recurrenceRuleMap = useMemo(
+    () => new Map(recurrenceRules.map((rule) => [rule.id, rule])),
+    [recurrenceRules],
+  );
   const inputRef = useRef(null);
   const collapsePanelButtonRef = useRef(null);
+  const composerTimeButtonRef = useRef(null);
   const composerTimeWrapRef = useRef(null);
   const expandPanelButtonRef = useRef(null);
   const monthPickerWrapRef = useRef(null);
   const [draft, setDraft] = useState("");
   const [taskTime, setTaskTime] = useState("");
   const [taskCategoryId, setTaskCategoryId] = useState("");
+  const [taskRecurrence, setTaskRecurrence] = useState({
+    frequency: "",
+    weekdays: [],
+    endsOn: "",
+  });
+  const [inboxDraft, setInboxDraft] = useState("");
   const [timePickerOpen, setTimePickerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerYear, setPickerYear] = useState(monthDate.getFullYear());
@@ -1347,12 +2014,19 @@ function CalendarView({
   const [overdueOpen, setOverdueOpen] = useState(false);
   const cells = calendarMode === "week" ? weekCells : monthCells;
   const usesMonthPicker = calendarMode === "month" || calendarMode === "list";
-  const viewAriaLabel = { week: "周历", month: "月历", year: "年历", list: "日历列表" }[calendarMode];
+  const viewAriaLabel = { week: "周历", month: "月历", year: "年历", list: "日历列表", organizer: "待整理视图" }[calendarMode];
   const previousLabel = { week: "上一周", month: "上个月", year: "上一年", list: "上个月" }[calendarMode];
   const nextLabel = { week: "下一周", month: "下个月", year: "下一年", list: "下个月" }[calendarMode];
 
   useDismissiblePopover(pickerOpen, monthPickerWrapRef, setPickerOpen);
-  useDismissiblePopover(timePickerOpen, composerTimeWrapRef, setTimePickerOpen);
+
+  useEffect(() => {
+    if (!pendingFocusTaskId) return undefined;
+    const timer = window.setTimeout(() => {
+      onClearPendingFocus?.();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [pendingFocusTaskId, onClearPendingFocus]);
 
   function togglePicker() {
     setPickerYear(monthDate.getFullYear());
@@ -1398,10 +2072,11 @@ function CalendarView({
       inputRef.current?.focus();
       return;
     }
-    onAddTask(selectedKey, title, taskTime, taskCategoryId);
+    onAddTask(selectedKey, title, taskTime, taskCategoryId, taskRecurrence);
     setDraft("");
     setTaskTime("");
     setTaskCategoryId("");
+    setTaskRecurrence({ frequency: "", weekdays: [], endsOn: "" });
     setTimePickerOpen(false);
     inputRef.current?.focus();
   }
@@ -1478,19 +2153,36 @@ function CalendarView({
                   </div>
                 ) : null}
               </div>
+            ) : calendarMode === "organizer" ? (
+              <h1>待整理</h1>
             ) : calendarMode === "week" ? (
               <h1 className="week-range-title">{formatWeekRange(weekCells)}</h1>
             ) : <h1>{monthDate.getFullYear()}年</h1>}
 
           </div>
           <div className="month-actions">
-            <button className="icon-button" onClick={() => changeVisiblePeriod(-1)} aria-label={previousLabel} type="button">
-              <IconChevronLeft size={19} stroke={1.65} />
-            </button>
-            <button className="icon-button" onClick={() => changeVisiblePeriod(1)} aria-label={nextLabel} type="button">
-              <IconChevronRight size={19} stroke={1.65} />
-            </button>
-            <button className="today-button" onClick={returnToToday} type="button">今天</button>
+            {calendarMode === "organizer" ? (
+              organizerCount ? (
+                <button
+                  className="today-button organizer-schedule-all"
+                  onClick={() => {
+                    onScheduleAllInbox();
+                    onMoveAllOverdue();
+                  }}
+                  type="button"
+                >全部安排到今天</button>
+              ) : null
+            ) : (
+              <>
+                <button className="icon-button" onClick={() => changeVisiblePeriod(-1)} aria-label={previousLabel} type="button">
+                  <IconChevronLeft size={19} stroke={1.65} />
+                </button>
+                <button className="icon-button" onClick={() => changeVisiblePeriod(1)} aria-label={nextLabel} type="button">
+                  <IconChevronRight size={19} stroke={1.65} />
+                </button>
+                <button className="today-button" onClick={returnToToday} type="button">今天</button>
+              </>
+            )}
             <SaveStatus
               className="save-status"
               error={saveError}
@@ -1521,7 +2213,12 @@ function CalendarView({
                 key={mode.key}
                 onClick={() => { setCalendarMode(mode.key); setPickerOpen(false); }}
                 type="button"
-              >{mode.label}</button>
+              >
+                {mode.label}
+                {mode.key === "organizer" && organizerCount ? (
+                  <span className="mode-count" aria-label={`${organizerCount} 项待整理`}>{organizerCount}</span>
+                ) : null}
+              </button>
             ))}
           </div>
         </div>
@@ -1535,7 +2232,7 @@ function CalendarView({
             <div className={`calendar-grid ${calendarMode === "week" ? "is-week-view" : ""} ${cells.length === 42 ? "is-six-weeks" : ""}`}>
               {cells.map((cell, cellIndex) => {
                 const isSelected = cell.key === selectedKey;
-                const isToday = cell.key === TODAY_KEY;
+                const isToday = cell.key === todayKey;
                 const tasks = sortTasksByTime((tasksByDate[cell.key] || []).filter(
                   (task) => showCompletedTasks || !task.completed,
                 ));
@@ -1582,6 +2279,27 @@ function CalendarView({
           />
         ) : null}
 
+        {calendarMode === "organizer" ? (
+          <OrganizerView
+            categories={categories}
+            inboxTasks={inboxTasks}
+            onCategoryChangeTask={onCategoryChangeTask}
+            onCreateCategory={onCreateCategory}
+            onDeleteInboxTask={onDeleteInboxTask}
+            onDeleteTask={onDeleteTask}
+            onEditInboxTask={onEditInboxTask}
+            onEditTask={onEditTask}
+            onKeepOverdue={onKeepOverdue}
+            onRecurrenceChange={onRecurrenceChange}
+            onRescheduleTask={onRescheduleTask}
+            onScheduleInboxTask={onScheduleInboxTask}
+            onToggleTask={onToggleTask}
+            overdueGroups={overdueGroups}
+            recurrenceRules={recurrenceRules}
+            todayKey={todayKey}
+          />
+        ) : null}
+
         {calendarMode === "list" ? (
           <ListCalendarView
             categories={categories}
@@ -1593,12 +2311,15 @@ function CalendarView({
             onEditTask={onEditTask}
             onFilterChange={setListTaskFilter}
             onMoveTask={onMoveTask}
+            onRecurrenceChange={onRecurrenceChange}
             onRescheduleTask={onRescheduleTask}
             onSelectDate={onSelectDate}
             onTimeChangeTask={onTimeChangeTask}
             onToggleTask={onToggleTask}
             selectedDate={selectedDate}
+            recurrenceRules={recurrenceRules}
             tasksByDate={tasksByDate}
+            todayKey={todayKey}
           />
         ) : null}
       </section>
@@ -1623,7 +2344,7 @@ function CalendarView({
           </button>
         </header>
 
-        {selectedKey === TODAY_KEY && overdueCount ? (
+        {selectedKey === todayKey && organizerCount ? (
           <section className={`overdue-organizer ${overdueOpen ? "is-open" : ""}`}>
             <div className="overdue-heading">
               <button
@@ -1633,16 +2354,61 @@ function CalendarView({
                 type="button"
               >
                 <IconCalendarEvent size={17} stroke={1.5} aria-hidden="true" />
-                <span>有 {overdueCount} 项待整理</span>
+                <span>有 {organizerCount} 项待整理</span>
                 <IconChevronDown size={16} stroke={1.5} aria-hidden="true" />
               </button>
-              <button className="overdue-move-all" onClick={onMoveAllOverdue} type="button">全部移到今天</button>
+              <button
+                className="overdue-move-all"
+                onClick={() => {
+                  onScheduleAllInbox();
+                  onMoveAllOverdue();
+                }}
+                type="button"
+              >全部安排到今天</button>
             </div>
             {overdueOpen ? (
               <div className="overdue-groups">
+                <div className="overdue-group inbox-group">
+                  <div className="overdue-group__heading">
+                    <span className="overdue-date">待安排</span>
+                    <span>{inboxTasks.length} 项</span>
+                  </div>
+                  {inboxTasks.map((task) => (
+                    <InboxTaskRow
+                      categories={categories}
+                      key={task.id}
+                      onDelete={() => onDeleteInboxTask(task.id)}
+                      onEdit={(title) => onEditInboxTask(task.id, title)}
+                      onSchedule={(targetDateKey) => onScheduleInboxTask(task.id, targetDateKey)}
+                      task={task}
+                      todayKey={todayKey}
+                    />
+                  ))}
+                  <form
+                    className="inbox-inline-add"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const title = inboxDraft.trim();
+                      if (!title) return;
+                      onAddInboxTask(title);
+                      setInboxDraft("");
+                    }}
+                  >
+                    <IconPlus size={16} stroke={1.65} aria-hidden="true" />
+                    <input
+                      aria-label="添加待安排任务"
+                      onChange={(event) => setInboxDraft(event.target.value)}
+                      placeholder="添加待安排任务"
+                      value={inboxDraft}
+                    />
+                  </form>
+                </div>
+                {overdueGroups.length ? (
+                  <div className="overdue-section-label">过期未完成</div>
+                ) : null}
                 {overdueGroups.map(([dateKey, tasks]) => (
                   <div className="overdue-group" key={dateKey}>
-                    <span className="overdue-date">{formatOverdueDateLabel(dateKey)}</span>
+                    <span className="overdue-date">{formatOverdueDateLabel(dateKey, todayKey)}</span>
                     {tasks.map((task) => (
                       <TaskCheck
                         categories={categories}
@@ -1657,10 +2423,16 @@ function CalendarView({
                         onDelete={() => onDeleteTask(dateKey, task.id)}
                         onEdit={(title) => onEditTask(dateKey, task.id, title)}
                         onKeep={() => onKeepOverdue(dateKey, task.id)}
+                        onRecurrenceChange={(updates) => onRecurrenceChange(dateKey, task.id, updates)}
                         onReschedule={(targetDateKey) => onRescheduleTask(dateKey, task.id, targetDateKey)}
                         onTimeChange={(time) => onTimeChangeTask(dateKey, task.id, time)}
                         onToggle={() => onToggleTask(dateKey, task.id)}
+                        recurrence={recurrenceLabels.get(task.recurrenceId)}
+                        recurrenceRule={task.recurrenceId
+                          ? { ...recurrenceRuleMap.get(task.recurrenceId), occurrenceDate: task.occurrenceDate || dateKey }
+                          : undefined}
                         time={task.time}
+                        todayKey={todayKey}
                       />
                     ))}
                   </div>
@@ -1677,6 +2449,7 @@ function CalendarView({
               categoryId={task.categoryId}
               completed={task.completed}
               expandable
+              focused={pendingFocusTaskId === task.id}
               id={task.id}
               key={task.id}
               label={task.title}
@@ -1685,10 +2458,16 @@ function CalendarView({
               onDelete={() => onDeleteTask(selectedKey, task.id)}
               onEdit={(title) => onEditTask(selectedKey, task.id, title)}
               onMove={(sourceId, targetId) => onMoveTask(selectedKey, sourceId, targetId)}
+              onRecurrenceChange={(updates) => onRecurrenceChange(selectedKey, task.id, updates)}
               onReschedule={(targetDateKey) => onRescheduleTask(selectedKey, task.id, targetDateKey)}
               onTimeChange={(time) => onTimeChangeTask(selectedKey, task.id, time)}
               onToggle={() => onToggleTask(selectedKey, task.id)}
+              recurrence={recurrenceLabels.get(task.recurrenceId)}
+              recurrenceRule={task.recurrenceId
+                ? { ...recurrenceRuleMap.get(task.recurrenceId), occurrenceDate: task.occurrenceDate || selectedKey }
+                : undefined}
               time={task.time}
+              todayKey={todayKey}
             />
           )) : <p className="empty-copy">这一天还没有安排。</p>}
         </div>
@@ -1715,29 +2494,30 @@ function CalendarView({
               aria-label={taskTime ? `任务时间 ${taskTime}，点击修改` : "为任务添加具体时间"}
               className="task-composer__time"
               onClick={() => setTimePickerOpen((current) => !current)}
+              ref={composerTimeButtonRef}
               title={taskTime ? `任务时间 ${taskTime}` : "添加具体时间"}
               type="button"
             >
-              <IconClock size={16} stroke={1.55} aria-hidden="true" />
-              {taskTime ? <span>{taskTime}</span> : null}
+              <IconClock size={18} stroke={1.55} aria-hidden="true" />
+              <span>{taskTime || "时间"}</span>
             </button>
-            {timePickerOpen ? (
-              <div className="task-time-popover composer-time-popover" role="dialog" aria-label="设置新任务时间">
-                <TaskTimePicker
-                  autoFocus
-                  inputLabel="直接输入新任务时间"
-                  onChange={(nextTime) => {
-                    setTaskTime(nextTime);
-                    setTimePickerOpen(false);
-                  }}
-                  onClear={() => {
-                    setTaskTime("");
-                    setTimePickerOpen(false);
-                  }}
-                  value={taskTime}
-                />
-              </div>
-            ) : null}
+            <AnchoredTaskTimePopover
+              ariaLabel="设置新任务时间"
+              containerRef={composerTimeWrapRef}
+              inputLabel="直接输入新任务时间"
+              onChange={(nextTime) => {
+                setTaskTime(nextTime);
+                setTimePickerOpen(false);
+              }}
+              onClear={() => {
+                setTaskTime("");
+                setTimePickerOpen(false);
+              }}
+              onClose={setTimePickerOpen}
+              open={timePickerOpen}
+              triggerRef={composerTimeButtonRef}
+              value={taskTime}
+            />
           </div>
           <CategoryPicker
             categories={categories}
@@ -1746,6 +2526,11 @@ function CalendarView({
             onCreate={onCreateCategory}
             showLabel
             value={taskCategoryId}
+          />
+          <RecurrencePicker
+            dateKey={selectedKey}
+            onChange={setTaskRecurrence}
+            value={taskRecurrence}
           />
         </form>
       </aside>
@@ -1821,6 +2606,290 @@ function LongTermGoalsView({
   );
 }
 
+function planHasContent(storedPlan) {
+  return Boolean(
+    storedPlan?.note?.trim()
+    || storedPlan?.tasks?.length,
+  );
+}
+
+function PeriodNavigator({
+  anchor,
+  containerRef,
+  currentPeriodKey,
+  onClose,
+  onSelect,
+  open,
+  period,
+  plans,
+  triggerRef,
+}) {
+  const layerRef = useRef(null);
+  const [contentOnly, setContentOnly] = useState(false);
+  const [navigatorYear, setNavigatorYear] = useState(anchor.getFullYear());
+  const [navigatorMonth, setNavigatorMonth] = useState(anchor.getMonth());
+  const position = useAnchoredPopover(
+    open,
+    triggerRef,
+    layerRef,
+    "start",
+    ".plan-page",
+  );
+
+  useDismissiblePopover(open, containerRef, onClose, layerRef);
+
+  useEffect(() => {
+    if (!open) return;
+    setNavigatorYear(anchor.getFullYear());
+    setNavigatorMonth(anchor.getMonth());
+  }, [anchor, open, period]);
+
+  if (!open) return null;
+
+  const periodPlans = plans[period] || {};
+  const existingEntries = Object.entries(periodPlans)
+    .filter(([, storedPlan]) => planHasContent(storedPlan))
+    .map(([periodKey, storedPlan]) => {
+      const date = periodKeyToDate(period, periodKey);
+      return {
+        date,
+        definition: buildPeriodDefinition(period, date),
+        periodKey,
+        storedPlan,
+      };
+    })
+    .sort((left, right) => right.date - left.date);
+
+  const dataYears = Object.keys(periodPlans)
+    .map((periodKey) => periodKeyToDate(period, periodKey).getFullYear())
+    .filter(Number.isFinite);
+  const minimumYear = Math.min(new Date().getFullYear() - 8, navigatorYear - 4, ...dataYears);
+  const maximumYear = Math.max(new Date().getFullYear() + 8, navigatorYear + 4, ...dataYears);
+  const yearOptions = Array.from(
+    { length: maximumYear - minimumYear + 1 },
+    (_, index) => minimumYear + index,
+  );
+
+  const monthDate = new Date(navigatorYear, navigatorMonth, 1, 12);
+  const weekRows = buildCalendar(monthDate).reduce((rows, cell, index) => {
+    if (index % 7 === 0) rows.push([]);
+    rows.at(-1).push(cell);
+    return rows;
+  }, []);
+  const yearGridStart = Math.floor(navigatorYear / 12) * 12;
+
+  function chooseDate(date) {
+    onSelect(date);
+    onClose(false);
+  }
+
+  function changeNavigatorMonth(delta) {
+    const next = new Date(navigatorYear, navigatorMonth + delta, 1, 12);
+    setNavigatorYear(next.getFullYear());
+    setNavigatorMonth(next.getMonth());
+  }
+
+  function renderExistingPlans() {
+    if (!existingEntries.length) {
+      return (
+        <div className="period-navigator__empty">
+          还没有保存过{period === "week" ? "周" : period === "month" ? "月" : "年"}计划。
+        </div>
+      );
+    }
+    return (
+      <div className="period-navigator__content-list">
+        {existingEntries.map(({ date, definition, periodKey, storedPlan }) => {
+          const taskCount = storedPlan.tasks?.length || 0;
+          return (
+            <button
+              className={periodKey === currentPeriodKey ? "is-current" : ""}
+              key={periodKey}
+              onClick={() => chooseDate(date)}
+              type="button"
+            >
+              <span>
+                <strong>{definition.title}</strong>
+                <small>{definition.range}</small>
+              </span>
+              <em>
+                {taskCount ? `${taskCount} 项` : "有说明"}
+              </em>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function renderWeekPicker() {
+    return (
+      <>
+        <div className="period-navigator__date-controls">
+          <button aria-label="上个月" onClick={() => changeNavigatorMonth(-1)} type="button">
+            <IconChevronLeft size={16} stroke={1.65} aria-hidden="true" />
+          </button>
+          <div>
+            <select
+              aria-label="选择年份"
+              onChange={(event) => setNavigatorYear(Number(event.target.value))}
+              value={navigatorYear}
+            >
+              {yearOptions.map((year) => <option key={year} value={year}>{year}年</option>)}
+            </select>
+            <select
+              aria-label="选择月份"
+              onChange={(event) => setNavigatorMonth(Number(event.target.value))}
+              value={navigatorMonth}
+            >
+              {MONTHS.map((month, index) => <option key={month} value={index}>{month}</option>)}
+            </select>
+          </div>
+          <button aria-label="下个月" onClick={() => changeNavigatorMonth(1)} type="button">
+            <IconChevronRight size={16} stroke={1.65} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="period-week-picker">
+          <div className="period-week-picker__weekdays" aria-hidden="true">
+            <span>周</span>
+            {WEEKDAYS.map((day) => <span key={day}>{day}</span>)}
+          </div>
+          {weekRows.map((cells) => {
+            const weekDefinition = buildPeriodDefinition("week", cells[0].date);
+            const storedPlan = plans.week?.[weekDefinition.periodKey];
+            const isCurrent = weekDefinition.periodKey === currentPeriodKey;
+            return (
+              <button
+                aria-label={`${weekDefinition.title}，${weekDefinition.range}`}
+                className={`${isCurrent ? "is-current" : ""}${planHasContent(storedPlan) ? " has-content" : ""}`}
+                key={weekDefinition.periodKey}
+                onClick={() => chooseDate(cells[0].date)}
+                type="button"
+              >
+                <strong>{weekDefinition.title.replaceAll(" ", "").replace("第", "").replace("周", "")}</strong>
+                {cells.map((cell) => (
+                  <span className={cell.inMonth ? "" : "is-outside"} key={cell.key}>
+                    {cell.date.getDate()}
+                  </span>
+                ))}
+              </button>
+            );
+          })}
+        </div>
+      </>
+    );
+  }
+
+  function renderMonthPicker() {
+    return (
+      <>
+        <div className="period-navigator__range-controls">
+          <button aria-label="上一年" onClick={() => setNavigatorYear((year) => year - 1)} type="button">
+            <IconChevronLeft size={16} stroke={1.65} aria-hidden="true" />
+          </button>
+          <select
+            aria-label="选择年份"
+            onChange={(event) => setNavigatorYear(Number(event.target.value))}
+            value={navigatorYear}
+          >
+            {yearOptions.map((year) => <option key={year} value={year}>{year}年</option>)}
+          </select>
+          <button aria-label="下一年" onClick={() => setNavigatorYear((year) => year + 1)} type="button">
+            <IconChevronRight size={16} stroke={1.65} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="period-month-picker">
+          {MONTHS.map((month, monthIndex) => {
+            const date = new Date(navigatorYear, monthIndex, 1, 12);
+            const definition = buildPeriodDefinition("month", date);
+            const storedPlan = plans.month?.[definition.periodKey];
+            return (
+              <button
+                className={`${definition.periodKey === currentPeriodKey ? "is-current" : ""}${planHasContent(storedPlan) ? " has-content" : ""}`}
+                key={month}
+                onClick={() => chooseDate(date)}
+                type="button"
+              >
+                {month}
+              </button>
+            );
+          })}
+        </div>
+      </>
+    );
+  }
+
+  function renderYearPicker() {
+    return (
+      <>
+        <div className="period-navigator__range-controls">
+          <button aria-label="前十二年" onClick={() => setNavigatorYear((year) => year - 12)} type="button">
+            <IconChevronLeft size={16} stroke={1.65} aria-hidden="true" />
+          </button>
+          <strong>{yearGridStart}—{yearGridStart + 11}</strong>
+          <button aria-label="后十二年" onClick={() => setNavigatorYear((year) => year + 12)} type="button">
+            <IconChevronRight size={16} stroke={1.65} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="period-year-picker">
+          {Array.from({ length: 12 }, (_, index) => yearGridStart + index).map((year) => {
+            const date = new Date(year, 0, 1, 12);
+            const definition = buildPeriodDefinition("year", date);
+            const storedPlan = plans.year?.[definition.periodKey];
+            return (
+              <button
+                className={`${definition.periodKey === currentPeriodKey ? "is-current" : ""}${planHasContent(storedPlan) ? " has-content" : ""}`}
+                key={year}
+                onClick={() => chooseDate(date)}
+                type="button"
+              >
+                {year}
+              </button>
+            );
+          })}
+        </div>
+      </>
+    );
+  }
+
+  return createPortal(
+    <div
+      aria-label={`选择${period === "week" ? "周" : period === "month" ? "月" : "年"}计划周期`}
+      className="period-navigator"
+      ref={layerRef}
+      role="dialog"
+      style={position}
+    >
+      <div className="period-navigator__modes" role="group" aria-label="周期显示范围">
+        <button
+          aria-pressed={!contentOnly}
+          className={!contentOnly ? "is-active" : ""}
+          onClick={() => setContentOnly(false)}
+          type="button"
+        >
+          全部周期
+        </button>
+        <button
+          aria-pressed={contentOnly}
+          className={contentOnly ? "is-active" : ""}
+          onClick={() => setContentOnly(true)}
+          type="button"
+        >
+          已有计划
+        </button>
+      </div>
+      {contentOnly
+        ? renderExistingPlans()
+        : period === "week"
+          ? renderWeekPicker()
+          : period === "month"
+            ? renderMonthPicker()
+            : renderYearPicker()}
+    </div>,
+    document.body,
+  );
+}
+
 function PlanView({
   goals,
   onAddGoal,
@@ -1847,7 +2916,10 @@ function PlanView({
     return { week: today, month: today, year: today };
   });
   const [draft, setDraft] = useState("");
+  const [periodNavigatorOpen, setPeriodNavigatorOpen] = useState(false);
   const inputRef = useRef(null);
+  const periodNavigatorWrapRef = useRef(null);
+  const periodTriggerRef = useRef(null);
   const isLongTerm = period === "long-term";
   const definition = isLongTerm ? null : buildPeriodDefinition(period, anchors[period]);
   const storedPlan = definition ? plans[period]?.[definition.periodKey] : null;
@@ -1863,6 +2935,7 @@ function PlanView({
 
   useEffect(() => {
     setDraft("");
+    setPeriodNavigatorOpen(false);
   }, [period, plan?.periodKey]);
 
   useEffect(() => {
@@ -1885,6 +2958,10 @@ function PlanView({
 
   function returnToCurrentPeriod() {
     setAnchors((current) => ({ ...current, [period]: new Date() }));
+  }
+
+  function selectPeriod(date) {
+    setAnchors((current) => ({ ...current, [period]: date }));
   }
 
   function submitTask(event) {
@@ -1939,9 +3016,31 @@ function PlanView({
       ) : (
         <>
           <div className="plan-heading-row">
-            <div>
+            <div className="plan-heading-copy" ref={periodNavigatorWrapRef}>
               <p className="eyebrow">{plan.range}</p>
-              <h1>{plan.title}</h1>
+              <h1>
+                <button
+                  aria-expanded={periodNavigatorOpen}
+                  className="plan-period-trigger"
+                  onClick={() => setPeriodNavigatorOpen((current) => !current)}
+                  ref={periodTriggerRef}
+                  type="button"
+                >
+                  {plan.title}
+                  <IconChevronDown size={22} stroke={1.55} aria-hidden="true" />
+                </button>
+              </h1>
+              <PeriodNavigator
+                anchor={anchors[period]}
+                containerRef={periodNavigatorWrapRef}
+                currentPeriodKey={plan.periodKey}
+                onClose={setPeriodNavigatorOpen}
+                onSelect={selectPeriod}
+                open={periodNavigatorOpen}
+                period={period}
+                plans={plans}
+                triggerRef={periodTriggerRef}
+              />
             </div>
             <div className="plan-period-actions">
               <button className="icon-button" onClick={() => changePeriod(-1)} aria-label={`上一个${period === "week" ? "周" : period === "month" ? "月" : "年"}`} type="button">
@@ -2370,9 +3469,11 @@ function StatisticsView({ categories, tasksByDate }) {
 
 function CategorySettings({
   categories,
+  inboxTasks,
   onCreateCategory,
   onDeleteCategory,
   onRenameCategory,
+  recurrenceRules,
   tasksByDate,
 }) {
   const [managerMounted, setManagerMounted] = useState(false);
@@ -2388,9 +3489,9 @@ function CategorySettings({
   const usageCounts = useMemo(
     () => new Map(categories.map((category) => [
       category.id,
-      getCategoryReferenceCount(tasksByDate, category.id),
+      getCategoryReferenceCount(tasksByDate, category.id, recurrenceRules, inboxTasks),
     ])),
-    [categories, tasksByDate],
+    [categories, inboxTasks, recurrenceRules, tasksByDate],
   );
 
   function openManager() {
@@ -2657,16 +3758,128 @@ function CategorySettings({
   );
 }
 
+const DELETED_TYPE_LABELS = {
+  "daily-task": "每日任务",
+  "period-task": "周期计划",
+  "long-term-goal": "长期目标",
+  "inbox-task": "待安排",
+  "recurrence-series": "重复系列",
+};
+
+function RecentDeletedSettings({
+  deletedRecords,
+  onClear,
+  onPermanentDelete,
+  onRestore,
+}) {
+  const [open, setOpen] = useState(false);
+  const records = activeTrashRecords(deletedRecords);
+  return (
+    <>
+      <div className="settings-panel">
+        <button
+          className="settings-row recent-deleted-summary"
+          data-clickable
+          onClick={() => setOpen(true)}
+          type="button"
+        >
+          <span className="settings-data-icon">
+            <IconTrash size={20} stroke={1.65} aria-hidden="true" />
+          </span>
+          <span className="settings-row__text">
+            <strong>最近删除</strong>
+            <small>删除内容保留 7 天，可恢复任务、周期计划和长期目标。</small>
+          </span>
+          <span className="settings-row__state">{records.length ? `${records.length} 项` : "无内容"}</span>
+          <IconChevronRight size={17} stroke={1.65} aria-hidden="true" />
+        </button>
+      </div>
+      {open ? createPortal(
+        <div className="recent-deleted-scrim" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setOpen(false);
+        }}>
+          <section
+            aria-label="最近删除"
+            aria-modal="true"
+            className="recent-deleted-dialog"
+            role="dialog"
+          >
+            <header>
+              <div>
+                <p>数据恢复</p>
+                <h2>最近删除</h2>
+                <span>内容保留 7 天，过期后只保留防止旧设备复活的同步标记。</span>
+              </div>
+              <button aria-label="关闭最近删除" onClick={() => setOpen(false)} type="button">
+                <IconX size={19} stroke={1.7} aria-hidden="true" />
+              </button>
+            </header>
+            <div className="recent-deleted-list">
+              {records.length ? records.map((record) => (
+                <div className="recent-deleted-row" key={record.id}>
+                  <span className="recent-deleted-row__icon">
+                    <IconTrash size={17} stroke={1.55} aria-hidden="true" />
+                  </span>
+                  <span className="recent-deleted-row__copy">
+                    <strong>{record.title || "未命名内容"}</strong>
+                    <small>
+                      {DELETED_TYPE_LABELS[record.entityType] || "任务"}
+                      {" · "}
+                      {new Date(record.deletedAt).toLocaleString("zh-CN", {
+                        month: "numeric",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </small>
+                  </span>
+                  <span className="recent-deleted-row__actions">
+                    <button onClick={() => onRestore(record.id)} type="button">恢复</button>
+                    <button
+                      className="is-danger"
+                      onClick={() => onPermanentDelete(record.id)}
+                      type="button"
+                    >永久删除</button>
+                  </span>
+                </div>
+              )) : (
+                <div className="recent-deleted-empty">
+                  <IconTrash size={24} stroke={1.35} aria-hidden="true" />
+                  <strong>最近没有删除内容</strong>
+                  <span>删除任务后，可在这里恢复。</span>
+                </div>
+              )}
+            </div>
+            <footer>
+              <span>{records.length ? `共 ${records.length} 项可恢复内容` : "最近删除为空"}</span>
+              <button disabled={!records.length} onClick={onClear} type="button">清空最近删除</button>
+            </footer>
+          </section>
+        </div>,
+        document.body,
+      ) : null}
+    </>
+  );
+}
+
 function SettingsView({
   backupAction,
   categories,
+  deletedRecords,
+  inboxTasks,
   iCloudSync,
   isTauri,
   onExportBackup,
   onImportBackup,
+  onClearTrash,
   onCreateCategory,
   onDeleteCategory,
   onRenameCategory,
+  onPermanentDelete,
+  onRestoreDeleted,
+  notificationPreferences,
+  onNotificationToggle,
+  recurrenceRules,
   section,
   setSection,
   settings,
@@ -2788,12 +4001,34 @@ function SettingsView({
                     type="checkbox"
                   />
                 </label>
+                <label className="settings-row" data-clickable>
+                  <span className="settings-row__text">
+                    <strong>任务提醒</strong>
+                    <small>
+                      未来有具体时间的未完成任务，会在这台 Mac 上准时提醒。
+                    </small>
+                  </span>
+                  <span className="settings-row__state">
+                    {notificationPreferences.permission === "granted"
+                      ? (notificationPreferences.enabled ? "已开启" : "已关闭")
+                      : (notificationPreferences.permission === "denied"
+                        ? "系统未授权"
+                        : "等待授权")}
+                  </span>
+                  <input
+                    checked={notificationPreferences.enabled}
+                    onChange={(event) => onNotificationToggle(event.target.checked)}
+                    type="checkbox"
+                  />
+                </label>
               </div>
               <CategorySettings
                 categories={categories}
+                inboxTasks={inboxTasks}
                 onCreateCategory={onCreateCategory}
                 onDeleteCategory={onDeleteCategory}
                 onRenameCategory={onRenameCategory}
+                recurrenceRules={recurrenceRules}
                 tasksByDate={tasksByDate}
               />
             </div>
@@ -2972,6 +4207,12 @@ function SettingsView({
                   </button>
                 </div>
               </div>
+              <RecentDeletedSettings
+                deletedRecords={deletedRecords}
+                onClear={onClearTrash}
+                onPermanentDelete={onPermanentDelete}
+                onRestore={onRestoreDeleted}
+              />
               {backupAction.message ? (
                 <p
                   className={`settings-data-feedback is-${backupAction.status}`}
@@ -2998,6 +4239,7 @@ function SettingsView({
 export function App() {
   const isTauri = isTauriRuntime();
   const today = useMemo(() => new Date(), []);
+  const todayKey = useCurrentDateKey();
   const [activeView, setActiveView] = useState("calendar");
   const [monthDate, setMonthDate] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const [selectedDate, setSelectedDate] = useState(today);
@@ -3007,18 +4249,29 @@ export function App() {
   const [searchSelected, setSearchSelected] = useState(0);
   const [planFocusRequest, setPlanFocusRequest] = useState(null);
   const [overdueUndo, setOverdueUndo] = useState(null);
+  const [deletionUndo, setDeletionUndo] = useState(null);
+  const [notificationRationaleOpen, setNotificationRationaleOpen] = useState(false);
+  const [pendingFocusTaskId, setPendingFocusTaskId] = useState(null);
+  const [scopeRequest, setScopeRequest] = useState(null);
+  const scopeResolverRef = useRef(null);
   const [backupAction, setBackupAction] = useState({ status: "idle", message: "" });
   const {
     categories,
     dataReady,
     getPlannerSnapshot,
     goals,
+    recurrenceRules,
+    inboxTasks,
+    deletedRecords,
     plans,
     saveError,
     saveStatus,
     settings,
     setCategories,
     setGoals,
+    setRecurrenceRules,
+    setInboxTasks,
+    setDeletedRecords,
     setPlans,
     setSettings,
     setTasksByDate,
@@ -3039,11 +4292,32 @@ export function App() {
 
   useTheme(settings.theme);
 
+  const handleNotificationClick = useCallback(({ dateKey, taskId }) => {
+    const date = parseKey(dateKey);
+    setActiveView("calendar");
+    setMonthDate(new Date(date.getFullYear(), date.getMonth(), 1));
+    setSelectedDate(date);
+    setPendingFocusTaskId(taskId);
+  }, []);
+
+  const { preferences: notificationPreferences, setPreferences: setNotificationPreferences } = useTaskNotifications({
+    dataReady,
+    isTauri,
+    tasksByDate,
+    onNotificationClick: handleNotificationClick,
+  });
+
   useEffect(() => {
     if (!overdueUndo) return undefined;
     const timeout = window.setTimeout(() => setOverdueUndo(null), 6000);
     return () => window.clearTimeout(timeout);
   }, [overdueUndo]);
+
+  useEffect(() => {
+    if (!deletionUndo) return undefined;
+    const timeout = window.setTimeout(() => setDeletionUndo(null), 6000);
+    return () => window.clearTimeout(timeout);
+  }, [deletionUndo]);
 
   useEffect(() => {
     if (!isTauri) return undefined;
@@ -3053,8 +4327,13 @@ export function App() {
       if (cancelled) return;
       Promise.all([
         listen("task-added", (event) => {
-          const task = event.payload;
-          if (!task || typeof task.id !== "string") return;
+          const result = event.payload;
+          if (result?.destination === "inbox" && result.inboxTask?.id) {
+            setInboxTasks((current) => [...current, result.inboxTask]);
+            return;
+          }
+          const task = result?.dailyTask || result;
+          if (!task?.id) return;
           const todayKey = toKey(new Date());
           setTasksByDate((current) => ({
             ...current,
@@ -3071,7 +4350,38 @@ export function App() {
       cancelled = true;
       unlistenFns.forEach((unlisten) => unlisten());
     };
-  }, [isTauri, setTasksByDate]);
+  }, [isTauri, setInboxTasks, setTasksByDate]);
+
+  useEffect(() => {
+    if (!dataReady || recurrenceRules.length === 0) return;
+    const visibleMonthEnd = toKey(new Date(
+      monthDate.getFullYear(),
+      monthDate.getMonth() + 1,
+      0,
+      12,
+    ));
+    const throughDate = addMonthsToDateKey(visibleMonthEnd, 12);
+    const materialized = materializeRecurrences(
+      tasksByDate,
+      recurrenceRules,
+      throughDate,
+      deletedRecords,
+    );
+    if (JSON.stringify(materialized.tasksByDate) !== JSON.stringify(tasksByDate)) {
+      setTasksByDate(materialized.tasksByDate);
+    }
+    if (JSON.stringify(materialized.recurrenceRules) !== JSON.stringify(recurrenceRules)) {
+      setRecurrenceRules(materialized.recurrenceRules);
+    }
+  }, [
+    dataReady,
+    deletedRecords,
+    monthDate,
+    recurrenceRules,
+    setRecurrenceRules,
+    setTasksByDate,
+    tasksByDate,
+  ]);
 
   useEffect(() => {
     const isToggle = (event) =>
@@ -3201,14 +4511,95 @@ export function App() {
     }));
   }
 
-  function deleteTask(dateKey, taskId) {
+  function requestTaskScope(task, verb) {
+    if (!task?.recurrenceId) return Promise.resolve("single");
+    return new Promise((resolve) => {
+      scopeResolverRef.current = resolve;
+      setScopeRequest({ title: task.title, verb });
+    });
+  }
+
+  function resolveTaskScope(scope) {
+    scopeResolverRef.current?.(scope);
+    scopeResolverRef.current = null;
+    setScopeRequest(null);
+  }
+
+  function replaceDeletedRecord(record) {
+    setDeletedRecords((current) => upsertDeletedRecord(current, record));
+    setDeletionUndo({ recordId: record.id, title: record.title });
+  }
+
+  function splitRecurringSeries(dateKey, task, updates, targetDateKey = dateKey) {
+    const result = splitRecurrenceSeriesPure({
+      dateKey,
+      task,
+      updates,
+      targetDateKey,
+      recurrenceRules,
+      tasksByDate,
+      deletedRecords,
+      newRuleId: createTaskId("recurrence"),
+      now: new Date().toISOString(),
+    });
+    if (!result) return false;
+    setRecurrenceRules(result.recurrenceRules);
+    setTasksByDate(result.tasksByDate);
+    return true;
+  }
+
+  function updateRecurrenceSchedule(dateKey, taskId, updates) {
+    const task = (tasksByDate[dateKey] || []).find((item) => item.id === taskId);
+    if (!task?.recurrenceId) return;
+    splitRecurringSeries(dateKey, task, updates);
+  }
+
+  async function deleteTask(dateKey, taskId) {
+    const task = (tasksByDate[dateKey] || []).find((item) => item.id === taskId);
+    if (!task) return;
+    const scope = await requestTaskScope(task, "删除");
+    if (!scope) return;
+    if (scope === "future") {
+      const now = new Date().toISOString();
+      const result = deleteRecurringSeriesFuture({
+        dateKey,
+        task,
+        recurrenceRules,
+        tasksByDate,
+        now,
+      });
+      if (!result) return;
+      const record = createDeletedRecord({
+        entityType: "recurrence-series",
+        entityId: result.deletedRecordEntityId,
+        title: task.title,
+        origin: result.deletedRecordOrigin,
+        payload: result.deletedRecordPayload,
+      }, now);
+      setRecurrenceRules(result.recurrenceRules);
+      setTasksByDate(result.tasksByDate);
+      replaceDeletedRecord(record);
+      return;
+    }
+    const record = createDeletedRecord({
+      entityType: "daily-task",
+      entityId: task.id,
+      title: task.title,
+      origin: { dateKey },
+      payload: task,
+    });
     setTasksByDate((current) => ({
       ...current,
       [dateKey]: (current[dateKey] || []).filter((task) => task.id !== taskId),
     }));
+    replaceDeletedRecord(record);
   }
 
-  function editTask(dateKey, taskId, title) {
+  async function editTask(dateKey, taskId, title) {
+    const task = (tasksByDate[dateKey] || []).find((item) => item.id === taskId);
+    const scope = await requestTaskScope(task, "修改");
+    if (!scope) return;
+    if (scope === "future" && splitRecurringSeries(dateKey, task, { title })) return;
     setTasksByDate((current) => ({
       ...current,
       [dateKey]: (current[dateKey] || []).map((task) => (
@@ -3217,8 +4608,15 @@ export function App() {
     }));
   }
 
-  function updateTaskTime(dateKey, taskId, time) {
+  async function updateTaskTime(dateKey, taskId, time) {
     const normalizedTime = normalizeTaskTime(time);
+    const task = (tasksByDate[dateKey] || []).find((item) => item.id === taskId);
+    const scope = await requestTaskScope(task, "修改时间");
+    if (!scope) return;
+    if (
+      scope === "future"
+      && splitRecurringSeries(dateKey, task, { time: normalizedTime || undefined })
+    ) return;
     setTasksByDate((current) => ({
       ...current,
       [dateKey]: (current[dateKey] || []).map((task) => {
@@ -3238,7 +4636,11 @@ export function App() {
     }));
   }
 
-  function rescheduleTask(sourceDateKey, taskId, targetDateKey) {
+  async function rescheduleTask(sourceDateKey, taskId, targetDateKey) {
+    const task = (tasksByDate[sourceDateKey] || []).find((item) => item.id === taskId);
+    const scope = await requestTaskScope(task, "调整日期");
+    if (!scope) return;
+    if (scope === "future" && splitRecurringSeries(sourceDateKey, task, {}, targetDateKey)) return;
     setTasksByDate((current) => (
       rescheduleDailyTask(current, sourceDateKey, taskId, targetDateKey)
     ));
@@ -3246,27 +4648,65 @@ export function App() {
 
   function keepTaskOnOriginalDate(dateKey, taskId) {
     setTasksByDate((current) => (
-      keepOverdueTask(current, dateKey, taskId, TODAY_KEY)
+      keepOverdueTask(current, dateKey, taskId, todayKey)
     ));
   }
 
   function moveAllOverdueToToday() {
-    const result = movePendingOverdueTasks(tasksByDate, TODAY_KEY);
+    const result = movePendingOverdueTasks(tasksByDate, todayKey);
     if (!result.movedTasks.length) return;
     setTasksByDate(result.tasksByDate);
-    setOverdueUndo({ id: Date.now(), movedTasks: result.movedTasks });
+    setOverdueUndo({
+      id: Date.now(),
+      movedTasks: result.movedTasks,
+      targetDateKey: todayKey,
+    });
   }
 
   function undoMoveAllOverdue() {
     if (!overdueUndo) return;
     setTasksByDate((current) => (
-      undoPendingOverdueMove(current, TODAY_KEY, overdueUndo.movedTasks)
+      undoPendingOverdueMove(
+        current,
+        overdueUndo.targetDateKey,
+        overdueUndo.movedTasks,
+      )
     ));
     setOverdueUndo(null);
   }
 
-  function addTask(dateKey, title, time, categoryId) {
+  function addTask(dateKey, title, time, categoryId, recurrence = {}) {
     const normalizedTime = normalizeTaskTime(time);
+    if (recurrence.frequency) {
+      const rule = createRecurrenceRule({
+        id: createTaskId("recurrence"),
+        title,
+        time: normalizedTime,
+        categoryId,
+        frequency: recurrence.frequency,
+        weekdays: recurrence.weekdays,
+        startsOn: dateKey,
+        endsOn: recurrence.endsOn,
+      });
+      const throughDate = addMonthsToDateKey(dateKey, 12);
+      const materialized = materializeRecurrences(
+        tasksByDate,
+        [rule],
+        throughDate,
+        deletedRecords,
+      );
+      setRecurrenceRules((current) => [...current, ...materialized.recurrenceRules]);
+      setTasksByDate(materialized.tasksByDate);
+      if (
+        normalizedTime
+        && dateKey >= todayKey
+        && notificationPreferences.enabled
+        && !notificationPreferences.rationaleShown
+      ) {
+        setNotificationRationaleOpen(true);
+      }
+      return;
+    }
     setTasksByDate((current) => ({
       ...current,
       [dateKey]: [
@@ -3280,6 +4720,62 @@ export function App() {
         },
       ],
     }));
+    if (
+      normalizedTime
+      && dateKey >= todayKey
+      && notificationPreferences.enabled
+      && !notificationPreferences.rationaleShown
+    ) {
+      setNotificationRationaleOpen(true);
+    }
+  }
+
+  function addInboxTask(title, categoryId = "") {
+    const task = createInboxTask({
+      id: createTaskId("inbox"),
+      title,
+      categoryId,
+    });
+    setInboxTasks((current) => [...current, task]);
+  }
+
+  function editInboxTask(taskId, title) {
+    setInboxTasks((current) => current.map((task) => (
+      task.id === taskId
+        ? { ...task, title: title.trim(), updatedAt: new Date().toISOString() }
+        : task
+    )));
+  }
+
+  function deleteInboxTask(taskId) {
+    const task = inboxTasks.find((item) => item.id === taskId);
+    if (!task) return;
+    const record = createDeletedRecord({
+      entityType: "inbox-task",
+      entityId: task.id,
+      title: task.title,
+      origin: { location: "inbox" },
+      payload: task,
+    });
+    setInboxTasks((current) => current.filter((item) => item.id !== taskId));
+    replaceDeletedRecord(record);
+  }
+
+  function arrangeInboxTask(taskId, dateKey) {
+    const result = scheduleInboxTask(
+      inboxTasks,
+      tasksByDate,
+      taskId,
+      dateKey,
+    );
+    setInboxTasks(result.inboxTasks);
+    setTasksByDate(result.tasksByDate);
+  }
+
+  function arrangeAllInboxToday() {
+    const result = scheduleAllInboxTasks(inboxTasks, tasksByDate, todayKey);
+    setInboxTasks(result.inboxTasks);
+    setTasksByDate(result.tasksByDate);
   }
 
   function createCategory(name) {
@@ -3299,11 +4795,25 @@ export function App() {
   }
 
   function deleteCategory(categoryId) {
-    const nextCategories = deleteCategoryRecord(categories, tasksByDate, categoryId);
+    const nextCategories = deleteCategoryRecord(
+      categories,
+      tasksByDate,
+      categoryId,
+      recurrenceRules,
+      inboxTasks,
+    );
     setCategories(nextCategories);
   }
 
-  function updateTaskCategory(dateKey, taskId, categoryId) {
+  async function updateTaskCategory(dateKey, taskId, categoryId) {
+    const task = (tasksByDate[dateKey] || []).find((item) => item.id === taskId);
+    const scope = await requestTaskScope(task, "修改类别");
+    if (!scope) return;
+    if (scope === "future" && splitRecurringSeries(
+      dateKey,
+      task,
+      { categoryId: categoryId || undefined },
+    )) return;
     setTasksByDate((current) => (
       setDailyTaskCategory(current, dateKey, taskId, categoryId, categories)
     ));
@@ -3372,10 +4882,20 @@ export function App() {
   }
 
   function deletePlanTask(period, plan, taskId) {
+    const task = plan.tasks.find((item) => item.id === taskId);
+    if (!task) return;
+    const record = createDeletedRecord({
+      entityType: "period-task",
+      entityId: task.id,
+      title: task.title,
+      origin: { period, periodKey: plan.periodKey },
+      payload: task,
+    });
     updatePeriodPlan(period, plan, (current) => ({
       ...current,
       tasks: current.tasks.filter((task) => task.id !== taskId),
     }));
+    replaceDeletedRecord(record);
   }
 
   function addGoal(title) {
@@ -3408,7 +4928,125 @@ export function App() {
   }
 
   function deleteGoal(goalId) {
+    const index = goals.findIndex((goal) => goal.id === goalId);
+    const goal = goals[index];
+    if (!goal) return;
+    const record = createDeletedRecord({
+      entityType: "long-term-goal",
+      entityId: goal.id,
+      title: goal.title,
+      origin: { index },
+      payload: goal,
+    });
     setGoals((current) => current.filter((goal) => goal.id !== goalId));
+    replaceDeletedRecord(record);
+  }
+
+  function restoreFromTrash(recordId) {
+    const record = deletedRecords.find((item) => item.id === recordId);
+    if (!record?.payload) return;
+    const categoryExists = (categoryId) => (
+      !categoryId || categories.some((category) => category.id === categoryId)
+    );
+    if (record.entityType === "daily-task") {
+      const payload = { ...record.payload };
+      if (!categoryExists(payload.categoryId)) delete payload.categoryId;
+      const dateKey = record.origin?.dateKey || todayKey;
+      setTasksByDate((current) => ({
+        ...current,
+        [dateKey]: (current[dateKey] || []).some((task) => task.id === payload.id)
+          ? current[dateKey]
+          : [...(current[dateKey] || []), payload],
+      }));
+    } else if (record.entityType === "inbox-task") {
+      const payload = { ...record.payload };
+      if (!categoryExists(payload.categoryId)) delete payload.categoryId;
+      setInboxTasks((current) => (
+        current.some((task) => task.id === payload.id) ? current : [...current, payload]
+      ));
+    } else if (record.entityType === "period-task") {
+      const { period, periodKey } = record.origin || {};
+      if (period && periodKey) {
+        setPlans((current) => {
+          const plan = current[period]?.[periodKey] || {
+            periodKey,
+            note: "",
+            tasks: [],
+          };
+          return {
+            ...current,
+            [period]: {
+              ...(current[period] || {}),
+              [periodKey]: {
+                ...plan,
+                tasks: plan.tasks.some((task) => task.id === record.payload.id)
+                  ? plan.tasks
+                  : [...plan.tasks, record.payload],
+              },
+            },
+          };
+        });
+      }
+    } else if (record.entityType === "long-term-goal") {
+      setGoals((current) => {
+        if (current.some((goal) => goal.id === record.payload.id)) return current;
+        const next = [...current];
+        next.splice(Math.min(record.origin?.index ?? next.length, next.length), 0, record.payload);
+        return next;
+      });
+    } else if (record.entityType === "recurrence-series") {
+      const result = restoreRecurringSeries({
+        record,
+        recurrenceRules,
+        tasksByDate,
+        deletedRecords,
+        categoryIds: categories.map((category) => category.id),
+        throughDate: addMonthsToDateKey(todayKey, 12),
+      });
+      if (!result) return;
+      setRecurrenceRules(result.recurrenceRules);
+      setTasksByDate(result.tasksByDate);
+    }
+    setDeletedRecords((current) => restoreDeletedRecord(current, recordId));
+    setDeletionUndo(null);
+  }
+
+  function permanentlyDeleteRecord(recordId) {
+    if (!window.confirm("永久删除后无法恢复，确定继续吗？")) return;
+    const now = new Date().toISOString();
+    setDeletedRecords((current) => current.map((record) => {
+      if (record.id !== recordId) return record;
+      const { payload: _payload, ...tombstone } = record;
+      return { ...tombstone, visible: false, purgedAt: now };
+    }));
+  }
+
+  function clearTrash() {
+    const records = activeTrashRecords(deletedRecords);
+    if (!records.length || !window.confirm(`确定永久删除最近删除中的 ${records.length} 项吗？`)) return;
+    const now = new Date().toISOString();
+    const ids = new Set(records.map((record) => record.id));
+    setDeletedRecords((current) => current.map((record) => {
+      if (!ids.has(record.id)) return record;
+      const { payload: _payload, ...tombstone } = record;
+      return { ...tombstone, visible: false, purgedAt: now };
+    }));
+  }
+
+  async function requestNotificationPermission() {
+    setNotificationRationaleOpen(false);
+    setNotificationPreferences((current) => ({ ...current, rationaleShown: true }));
+    if (!isTauri) return;
+    try {
+      const { requestPermission } = await import("@tauri-apps/plugin-notification");
+      const permission = await requestPermission();
+      setNotificationPreferences((current) => ({
+        ...current,
+        permission: permission === "granted" ? "granted" : "denied",
+      }));
+    } catch {
+      setNotificationPreferences((current) => ({ ...current, permission: "denied" }));
+    }
   }
 
   async function exportBackup() {
@@ -3556,9 +5194,14 @@ export function App() {
       {activeView === "calendar" ? (
         <CalendarView
           categories={categories}
+          inboxTasks={inboxTasks}
           monthDate={monthDate}
+          pendingFocusTaskId={pendingFocusTaskId}
+          recurrenceRules={recurrenceRules}
           onAddTask={addTask}
+          onAddInboxTask={addInboxTask}
           onCategoryChangeTask={updateTaskCategory}
+          onClearPendingFocus={() => setPendingFocusTaskId(null)}
           onCreateCategory={createCategory}
           onDeleteTask={deleteTask}
           onEditTask={editTask}
@@ -3567,7 +5210,12 @@ export function App() {
           onMonthChange={changeMonth}
           onMoveTask={moveTask}
           onMoveAllOverdue={moveAllOverdueToToday}
+          onRecurrenceChange={updateRecurrenceSchedule}
+          onDeleteInboxTask={deleteInboxTask}
+          onEditInboxTask={editInboxTask}
           onRescheduleTask={rescheduleTask}
+          onScheduleAllInbox={arrangeAllInboxToday}
+          onScheduleInboxTask={arrangeInboxTask}
           onTimeChangeTask={updateTaskTime}
           onWeekChange={changeWeek}
           onSelectDate={setSelectedDate}
@@ -3579,6 +5227,7 @@ export function App() {
           showCompletedTasks={settings.showCompletedTasks}
           onRetrySave={retrySave}
           tasksByDate={tasksByDate}
+          todayKey={todayKey}
         />
       ) : null}
 
@@ -3625,13 +5274,30 @@ export function App() {
         <SettingsView
           backupAction={backupAction}
           categories={categories}
+          deletedRecords={deletedRecords}
+          inboxTasks={inboxTasks}
           iCloudSync={iCloudSync}
           isTauri={isTauri}
           onExportBackup={exportBackup}
           onImportBackup={importBackup}
+          onClearTrash={clearTrash}
           onCreateCategory={createCategory}
           onDeleteCategory={deleteCategory}
           onRenameCategory={renameCategory}
+          onPermanentDelete={permanentlyDeleteRecord}
+          onRestoreDeleted={restoreFromTrash}
+          notificationPreferences={notificationPreferences}
+          onNotificationToggle={(enabled) => {
+            setNotificationPreferences((current) => ({ ...current, enabled }));
+            if (
+              enabled
+              && notificationPreferences.permission !== "granted"
+              && notificationPreferences.permission !== "denied"
+            ) {
+              setNotificationRationaleOpen(true);
+            }
+          }}
+          recurrenceRules={recurrenceRules}
           section={settingsSection}
           setSection={setSettingsSection}
           settings={settings}
@@ -3647,6 +5313,78 @@ export function App() {
             <IconArrowBackUp size={16} stroke={1.7} aria-hidden="true" />
             撤销
           </button>
+        </div>
+      ) : null}
+      {deletionUndo ? (
+        <div className="undo-toast deletion-undo-toast" role="status">
+          <span>已删除“{deletionUndo.title}”</span>
+          <button onClick={() => restoreFromTrash(deletionUndo.recordId)} type="button">
+            <IconArrowBackUp size={16} stroke={1.7} aria-hidden="true" />
+            撤销
+          </button>
+        </div>
+      ) : null}
+      {scopeRequest ? (
+        <div
+          className="choice-dialog-scrim"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) resolveTaskScope(null);
+          }}
+        >
+          <section aria-modal="true" className="choice-dialog" role="dialog">
+            <span className="choice-dialog__icon">
+              <IconRepeat size={22} stroke={1.6} aria-hidden="true" />
+            </span>
+            <h2>{scopeRequest.verb}重复任务</h2>
+            <p>“{scopeRequest.title}”属于一个重复系列。请选择本次操作影响的范围。</p>
+            <button onClick={() => resolveTaskScope("single")} type="button">
+              仅此任务
+              <small>只改变当前这一次，其他日期保持不变</small>
+            </button>
+            <button className="is-primary" onClick={() => resolveTaskScope("future")} type="button">
+              此任务及以后
+              <small>保留过去记录，从这一次开始更新后续安排</small>
+            </button>
+            <button className="choice-dialog__cancel" onClick={() => resolveTaskScope(null)} type="button">
+              取消
+            </button>
+          </section>
+        </div>
+      ) : null}
+      {notificationRationaleOpen ? (
+        <div
+          className="choice-dialog-scrim"
+          onMouseDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            setNotificationRationaleOpen(false);
+            setNotificationPreferences((current) => ({ ...current, rationaleShown: true }));
+          }}
+        >
+          <section aria-modal="true" className="choice-dialog notification-rationale" role="dialog">
+            <span className="choice-dialog__icon">
+              <IconClock size={22} stroke={1.6} aria-hidden="true" />
+            </span>
+            <h2>在任务时间准时提醒</h2>
+            <p>
+              朝夕只会为未来、有具体时间且尚未完成的每日任务发送系统通知。
+              通知设置只保存在这台 Mac，不会同步。
+            </p>
+            <button className="is-primary" onClick={requestNotificationPermission} type="button">
+              允许任务提醒
+            </button>
+            <button
+              className="choice-dialog__cancel"
+              onClick={() => {
+                setNotificationRationaleOpen(false);
+                setNotificationPreferences((current) => ({
+                  ...current,
+                  enabled: false,
+                  rationaleShown: true,
+                }));
+              }}
+              type="button"
+            >暂不使用</button>
+          </section>
         </div>
       ) : null}
       {searchOpen ? (

@@ -12,11 +12,19 @@ export function normalizeTaskTime(value) {
   return TASK_TIME_PATTERN.test(time) ? time : "";
 }
 
+export function getSuggestedTaskTime(now = new Date()) {
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const optionIndex = Math.min(
+    TASK_TIME_OPTIONS.length - 1,
+    Math.ceil(currentMinutes / 30),
+  );
+  return TASK_TIME_OPTIONS[optionIndex];
+}
+
 export function getNearbyTaskTimeOptions(value, size = 5, now = new Date()) {
   const normalizedTime = normalizeTaskTime(value);
-  const [hour, minute] = normalizedTime
-    ? normalizedTime.split(":").map(Number)
-    : [now.getHours(), now.getMinutes()];
+  const sourceTime = normalizedTime || getSuggestedTaskTime(now);
+  const [hour, minute] = sourceTime.split(":").map(Number);
   const centerIndex = Math.min(
     TASK_TIME_OPTIONS.length - 1,
     Math.max(0, Math.round((hour * 60 + minute) / 30)),

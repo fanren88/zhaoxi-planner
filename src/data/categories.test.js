@@ -43,6 +43,32 @@ test("only deletes categories that are not referenced by daily tasks", () => {
   assert.deepEqual(deleteCategoryRecord([fitness, reading], tasksByDate, "reading"), [fitness]);
 });
 
+test("recurrence rules and inbox tasks also protect referenced categories", () => {
+  const categories = [
+    { id: "fitness", name: "健身", createdAt: "2026-07-26T08:00:00.000Z" },
+  ];
+  assert.throws(
+    () => deleteCategoryRecord(
+      categories,
+      {},
+      "fitness",
+      [{ id: "rule-1", categoryId: "fitness" }],
+      [],
+    ),
+    /先从相关任务中移除类别/,
+  );
+  assert.throws(
+    () => deleteCategoryRecord(
+      categories,
+      {},
+      "fitness",
+      [],
+      [{ id: "inbox-1", categoryId: "fitness" }],
+    ),
+    /先从相关任务中移除类别/,
+  );
+});
+
 test("assigns and clears one category on a daily task", () => {
   const tasks = {
     "2026-07-26": [{ id: "task-1", title: "去健身房", completed: false }],

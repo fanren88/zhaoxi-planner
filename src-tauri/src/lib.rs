@@ -16,9 +16,7 @@ const HELP_SHORTCUT_MENU_PREFIX: &str = "help-shortcut-";
 fn install_function_key_input_forwarder() {
     use block2::RcBlock;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{
-        NSEvent, NSEventMask, NSEventModifierFlags, NSTextInputContext,
-    };
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSTextInputContext};
     use std::ptr::NonNull;
 
     const MACOS_FUNCTION_KEY_CODE: u16 = 63;
@@ -44,10 +42,7 @@ fn install_function_key_input_forwarder() {
     });
 
     let monitor = unsafe {
-        NSEvent::addLocalMonitorForEventsMatchingMask_handler(
-            NSEventMask::FlagsChanged,
-            &handler,
-        )
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::FlagsChanged, &handler)
     };
 
     if let Some(monitor) = monitor {
@@ -148,6 +143,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(shortcut_plugin)
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .menu(move |app| build_app_menu(app, &menu_shortcuts))
         .on_menu_event(|app, event| match event.id().as_ref() {
             "help-shortcut-quick-capture" => toggle_quick_capture(app),

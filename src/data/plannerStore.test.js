@@ -77,3 +77,76 @@ test("loads normalized long-term goals from local storage", () => {
     globalThis.window = originalWindow;
   }
 });
+
+test("drops empty daily task arrays so they do not accumulate as keys", () => {
+  const normalized = normalizePlannerSnapshot({
+    dailyTasks: {
+      "2026-07-26": [{ id: "task-1", title: "保留", completed: false }],
+      "2026-07-27": [],
+      "2026-07-28": [],
+    },
+  });
+  assert.deepEqual(Object.keys(normalized.dailyTasks), ["2026-07-26"]);
+});
+
+test("deduplicates recurrence rules with the same ID, keeping the last entry", () => {
+  const normalized = normalizePlannerSnapshot({
+    recurrenceRules: [
+      {
+        id: "rule-1",
+        title: "旧",
+        frequency: "daily",
+        startsOn: "2026-07-01",
+        materializedThrough: "2026-08-01",
+      },
+      {
+        id: "rule-1",
+        title: "新",
+        frequency: "daily",
+        startsOn: "2026-07-01",
+        materializedThrough: "2027-07-01",
+      },
+    ],
+  });
+  assert.equal(normalized.recurrenceRules.length, 1);
+  assert.equal(normalized.recurrenceRules[0].title, "新");
+});
+
+test("deduplicates inbox tasks with the same ID, keeping the first entry", () => {
+  const normalized = normalizePlannerSnapshot({
+    inboxTasks: [
+      { id: "inbox-1", title: "原", createdAt: "2026-07-01T00:00:00.000Z" },
+      { id: "inbox-1", title: "重复", createdAt: "2026-07-02T00:00:00.000Z" },
+    ],
+  });
+  assert.equal(normalized.inboxTasks.length, 1);
+  assert.equal(normalized.inboxTasks[0].title, "原");
+});
+
+test("deduplicates deleted records, preferring a restored entry over a stale tombstone", () => {
+  const normalized = normalizePlannerSnapshot({
+    deletedRecords: [
+      {
+        id: "deleted:daily-task:task-1",
+        entityType: "daily-task",
+        entityId: "task-1",
+        title: "任务",
+        deletedAt: "2026-07-01T00:00:00.000Z",
+      },
+      {
+        id: "deleted:daily-task:task-1",
+        entityType: "daily-task",
+        entityId: "task-1",
+        title: "任务",
+        deletedAt: "2026-07-01T00:00:00.000Z",
+        restoredAt: "2026-07-02T00:00:00.000Z",
+      },
+    ],
+    dailyTasks: {
+      "2026-07-15": [{ id: "task-1", title: "任务", completed: false }],
+    },
+  });
+  // The restored entry wins, so the task is no longer actively deleted
+  assert.equal(normalized.dailyTasks["2026-07-15"].length, 1);
+  assert.equal(normalized.deletedRecords[0].restoredAt, "2026-07-02T00:00:00.000Z");
+});

@@ -8,7 +8,7 @@ use std::{
 };
 use tauri::State;
 
-const CURRENT_SCHEMA_VERSION: i64 = 5;
+const CURRENT_SCHEMA_VERSION: i64 = 6;
 const LEGACY_MIGRATION_KEY: &str = "legacy_local_storage_v1";
 
 #[derive(Debug)]
@@ -34,6 +34,10 @@ pub struct TaskPayload {
     pub overdue_reviewed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence_date: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -77,6 +81,62 @@ pub struct GoalPayload {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RecurrenceRulePayload {
+    pub id: String,
+    pub title: String,
+    pub frequency: String,
+    #[serde(default)]
+    pub weekdays: Vec<i64>,
+    pub starts_on: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_on: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
+    pub materialized_through: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxTaskPayload {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedRecordPayload {
+    pub id: String,
+    pub entity_type: String,
+    pub entity_id: String,
+    #[serde(default)]
+    pub title: String,
+    pub deleted_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_at: Option<String>,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    #[serde(default)]
+    pub origin: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purged_at: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlannerSnapshot {
     #[serde(default)]
     pub categories: Vec<CategoryPayload>,
@@ -88,6 +148,12 @@ pub struct PlannerSnapshot {
     pub period_plans: BTreeMap<String, BTreeMap<String, PeriodPlanPayload>>,
     #[serde(default)]
     pub goals: Vec<GoalPayload>,
+    #[serde(default)]
+    pub recurrence_rules: Vec<RecurrenceRulePayload>,
+    #[serde(default)]
+    pub inbox_tasks: Vec<InboxTaskPayload>,
+    #[serde(default)]
+    pub deleted_records: Vec<DeletedRecordPayload>,
     #[serde(default)]
     pub week_reviews: BTreeMap<String, String>,
     #[serde(default)]
@@ -272,6 +338,67 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), String> {
             .map_err(|error| format!("无法记录数据库版本：{error}"))?;
     }
 
+    if current_version < 6 {
+        transaction
+            .execute_batch(
+                "CREATE TABLE recurrence_rules (
+                   id TEXT PRIMARY KEY,
+                   title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+                   frequency TEXT NOT NULL
+                     CHECK (frequency IN ('daily', 'weekdays', 'weekly', 'monthly', 'yearly')),
+                   weekdays_json TEXT NOT NULL DEFAULT '[]',
+                   starts_on TEXT NOT NULL,
+                   ends_on TEXT,
+                   scheduled_time TEXT,
+                   category_id TEXT REFERENCES categories(id) ON DELETE RESTRICT,
+                   materialized_through TEXT NOT NULL,
+                   created_at TEXT NOT NULL,
+                   updated_at TEXT NOT NULL
+                 );
+
+                 CREATE INDEX recurrence_rules_category_idx
+                   ON recurrence_rules(category_id);
+
+                 CREATE TABLE inbox_tasks (
+                   id TEXT PRIMARY KEY,
+                   title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+                   category_id TEXT REFERENCES categories(id) ON DELETE RESTRICT,
+                   sort_order INTEGER NOT NULL DEFAULT 0,
+                   created_at TEXT NOT NULL,
+                   updated_at TEXT NOT NULL
+                 );
+
+                 CREATE INDEX inbox_tasks_category_idx ON inbox_tasks(category_id);
+
+                 CREATE TABLE deleted_records (
+                   id TEXT PRIMARY KEY,
+                   entity_type TEXT NOT NULL,
+                   entity_id TEXT NOT NULL,
+                   title TEXT NOT NULL DEFAULT '',
+                   deleted_at TEXT NOT NULL,
+                   restored_at TEXT,
+                   visible INTEGER NOT NULL DEFAULT 1 CHECK (visible IN (0, 1)),
+                   origin_json TEXT NOT NULL DEFAULT '{}',
+                   payload_json TEXT,
+                   purged_at TEXT
+                 );
+
+                 CREATE INDEX deleted_records_deleted_at_idx
+                   ON deleted_records(deleted_at DESC);
+
+                 ALTER TABLE tasks ADD COLUMN recurrence_id TEXT
+                   REFERENCES recurrence_rules(id) ON DELETE SET NULL;
+                 ALTER TABLE tasks ADD COLUMN occurrence_date TEXT;
+
+                 CREATE INDEX tasks_recurrence_occurrence_idx
+                   ON tasks(recurrence_id, occurrence_date);",
+            )
+            .map_err(|error| format!("无法创建重复任务、待安排和最近删除结构：{error}"))?;
+        transaction
+            .execute("INSERT INTO schema_migrations(version) VALUES (6)", [])
+            .map_err(|error| format!("无法记录数据库版本：{error}"))?;
+    }
+
     transaction
         .commit()
         .map_err(|error| format!("无法完成数据库升级：{error}"))
@@ -299,7 +426,21 @@ fn database_is_empty(connection: &Connection) -> Result<bool, String> {
             row.get::<_, i64>(0)
         })
         .map_err(|error| format!("无法检查任务类别：{error}"))?;
-    Ok(plan_count == 0 && goal_count == 0 && category_count == 0)
+    let inbox_count = connection
+        .query_row("SELECT COUNT(*) FROM inbox_tasks", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map_err(|error| format!("无法检查待安排任务：{error}"))?;
+    let recurrence_count = connection
+        .query_row("SELECT COUNT(*) FROM recurrence_rules", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map_err(|error| format!("无法检查重复规则：{error}"))?;
+    Ok(plan_count == 0
+        && goal_count == 0
+        && category_count == 0
+        && inbox_count == 0
+        && recurrence_count == 0)
 }
 
 fn load_snapshot(connection: &Connection) -> Result<PlannerSnapshot, String> {
@@ -348,7 +489,8 @@ fn load_snapshot(connection: &Connection) -> Result<PlannerSnapshot, String> {
 
     let mut task_statement = connection
         .prepare(
-            "SELECT id, title, completed, scheduled_time, overdue_reviewed_at, category_id
+            "SELECT id, title, completed, scheduled_time, overdue_reviewed_at, category_id,
+                    recurrence_id, occurrence_date
        FROM tasks
        WHERE plan_id = ?1 AND deleted_at IS NULL
        ORDER BY sort_order, created_at, id",
@@ -365,6 +507,8 @@ fn load_snapshot(connection: &Connection) -> Result<PlannerSnapshot, String> {
                     time: row.get(3)?,
                     overdue_reviewed_at: row.get(4)?,
                     category_id: row.get(5)?,
+                    recurrence_id: row.get(6)?,
+                    occurrence_date: row.get(7)?,
                 })
             })
             .map_err(|error| format!("无法查询任务：{error}"))?
@@ -420,6 +564,89 @@ fn load_snapshot(connection: &Connection) -> Result<PlannerSnapshot, String> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| format!("无法解析长期目标：{error}"))?;
     drop(goal_statement);
+
+    let mut recurrence_statement = connection
+        .prepare(
+            "SELECT id, title, frequency, weekdays_json, starts_on, ends_on,
+                    scheduled_time, category_id, materialized_through, created_at, updated_at
+             FROM recurrence_rules
+             ORDER BY created_at, id",
+        )
+        .map_err(|error| format!("无法读取重复规则：{error}"))?;
+    snapshot.recurrence_rules = recurrence_statement
+        .query_map([], |row| {
+            let weekdays_json = row.get::<_, String>(3)?;
+            let weekdays = serde_json::from_str(&weekdays_json).unwrap_or_default();
+            Ok(RecurrenceRulePayload {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                frequency: row.get(2)?,
+                weekdays,
+                starts_on: row.get(4)?,
+                ends_on: row.get(5)?,
+                time: row.get(6)?,
+                category_id: row.get(7)?,
+                materialized_through: row.get(8)?,
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
+            })
+        })
+        .map_err(|error| format!("无法查询重复规则：{error}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("无法解析重复规则：{error}"))?;
+    drop(recurrence_statement);
+
+    let mut inbox_statement = connection
+        .prepare(
+            "SELECT id, title, created_at, updated_at, category_id
+             FROM inbox_tasks
+             ORDER BY sort_order, created_at, id",
+        )
+        .map_err(|error| format!("无法读取待安排任务：{error}"))?;
+    snapshot.inbox_tasks = inbox_statement
+        .query_map([], |row| {
+            Ok(InboxTaskPayload {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                created_at: row.get(2)?,
+                updated_at: row.get(3)?,
+                category_id: row.get(4)?,
+            })
+        })
+        .map_err(|error| format!("无法查询待安排任务：{error}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("无法解析待安排任务：{error}"))?;
+    drop(inbox_statement);
+
+    let mut deleted_statement = connection
+        .prepare(
+            "SELECT id, entity_type, entity_id, title, deleted_at, restored_at,
+                    visible, origin_json, payload_json, purged_at
+             FROM deleted_records
+             ORDER BY deleted_at DESC, id",
+        )
+        .map_err(|error| format!("无法读取最近删除：{error}"))?;
+    snapshot.deleted_records = deleted_statement
+        .query_map([], |row| {
+            let origin_json = row.get::<_, String>(7)?;
+            let payload_json = row.get::<_, Option<String>>(8)?;
+            Ok(DeletedRecordPayload {
+                id: row.get(0)?,
+                entity_type: row.get(1)?,
+                entity_id: row.get(2)?,
+                title: row.get(3)?,
+                deleted_at: row.get(4)?,
+                restored_at: row.get(5)?,
+                visible: row.get::<_, i64>(6)? != 0,
+                origin: serde_json::from_str(&origin_json).unwrap_or(Value::Null),
+                payload: payload_json.and_then(|value| serde_json::from_str(&value).ok()),
+                purged_at: row.get(9)?,
+            })
+        })
+        .map_err(|error| format!("无法查询最近删除：{error}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("无法解析最近删除：{error}"))?;
+    drop(deleted_statement);
 
     let mut setting_statement = connection
         .prepare("SELECT key, value FROM app_settings WHERE key LIKE 'user.%' ORDER BY key")
@@ -511,6 +738,34 @@ fn validate_category(category: &CategoryPayload) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_recurrence_rule(rule: &RecurrenceRulePayload) -> Result<(), String> {
+    if rule.id.trim().is_empty() || rule.title.trim().is_empty() {
+        return Err("重复规则缺少标识或标题".into());
+    }
+    if !matches!(
+        rule.frequency.as_str(),
+        "daily" | "weekdays" | "weekly" | "monthly" | "yearly"
+    ) {
+        return Err(format!("重复规则“{}”的周期无效", rule.title));
+    }
+    if rule.frequency == "weekly"
+        && (rule.weekdays.is_empty() || rule.weekdays.iter().any(|day| !(1..=7).contains(day)))
+    {
+        return Err(format!("重复规则“{}”缺少有效星期", rule.title));
+    }
+    Ok(())
+}
+
+fn validate_inbox_task(task: &InboxTaskPayload) -> Result<(), String> {
+    if task.id.trim().is_empty() || task.title.trim().is_empty() {
+        return Err("待安排任务缺少标识或标题".into());
+    }
+    if task.created_at.trim().is_empty() || task.updated_at.trim().is_empty() {
+        return Err(format!("待安排任务“{}”缺少记录时间", task.title));
+    }
+    Ok(())
+}
+
 fn insert_plan(
     transaction: &Transaction<'_>,
     period_type: &str,
@@ -539,9 +794,9 @@ fn insert_plan(
             .execute(
                 "INSERT INTO tasks(
                    id, plan_id, title, completed, sort_order, scheduled_time,
-                   overdue_reviewed_at, category_id, completed_at
+                   overdue_reviewed_at, category_id, recurrence_id, occurrence_date, completed_at
                  )
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
            CASE WHEN ?4 = 1 THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END
          )",
                 params![
@@ -552,7 +807,9 @@ fn insert_plan(
                     sort_order as i64,
                     task.time,
                     task.overdue_reviewed_at,
-                    task.category_id
+                    task.category_id,
+                    task.recurrence_id,
+                    task.occurrence_date
                 ],
             )
             .map_err(|error| format!("无法保存任务“{}”：{error}", task.title))?;
@@ -568,6 +825,12 @@ fn write_snapshot(transaction: &Transaction<'_>, snapshot: &PlannerSnapshot) -> 
     transaction
         .execute("DELETE FROM plans", [])
         .map_err(|error| format!("无法更新计划：{error}"))?;
+    transaction
+        .execute("DELETE FROM inbox_tasks", [])
+        .map_err(|error| format!("无法更新待安排任务：{error}"))?;
+    transaction
+        .execute("DELETE FROM recurrence_rules", [])
+        .map_err(|error| format!("无法更新重复规则：{error}"))?;
     transaction
         .execute("DELETE FROM categories", [])
         .map_err(|error| format!("无法更新任务类别：{error}"))?;
@@ -586,6 +849,86 @@ fn write_snapshot(transaction: &Transaction<'_>, snapshot: &PlannerSnapshot) -> 
                 ],
             )
             .map_err(|error| format!("无法保存任务类别“{}”：{error}", category.name))?;
+    }
+
+    for rule in &snapshot.recurrence_rules {
+        validate_recurrence_rule(rule)?;
+        let weekdays_json = serde_json::to_string(&rule.weekdays)
+            .map_err(|error| format!("无法序列化重复星期：{error}"))?;
+        transaction
+            .execute(
+                "INSERT INTO recurrence_rules(
+                   id, title, frequency, weekdays_json, starts_on, ends_on,
+                   scheduled_time, category_id, materialized_through, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    rule.id,
+                    rule.title.trim(),
+                    rule.frequency,
+                    weekdays_json,
+                    rule.starts_on,
+                    rule.ends_on,
+                    rule.time,
+                    rule.category_id,
+                    rule.materialized_through,
+                    rule.created_at,
+                    rule.updated_at,
+                ],
+            )
+            .map_err(|error| format!("无法保存重复规则“{}”：{error}", rule.title))?;
+    }
+
+    for (sort_order, task) in snapshot.inbox_tasks.iter().enumerate() {
+        validate_inbox_task(task)?;
+        transaction
+            .execute(
+                "INSERT INTO inbox_tasks(
+                   id, title, category_id, sort_order, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    task.id,
+                    task.title.trim(),
+                    task.category_id,
+                    sort_order as i64,
+                    task.created_at,
+                    task.updated_at,
+                ],
+            )
+            .map_err(|error| format!("无法保存待安排任务“{}”：{error}", task.title))?;
+    }
+
+    transaction
+        .execute("DELETE FROM deleted_records", [])
+        .map_err(|error| format!("无法更新最近删除：{error}"))?;
+    for record in &snapshot.deleted_records {
+        let origin_json = serde_json::to_string(&record.origin)
+            .map_err(|error| format!("无法序列化删除位置：{error}"))?;
+        let payload_json = record
+            .payload
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| format!("无法序列化删除内容：{error}"))?;
+        transaction
+            .execute(
+                "INSERT INTO deleted_records(
+                   id, entity_type, entity_id, title, deleted_at, restored_at,
+                   visible, origin_json, payload_json, purged_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    record.id,
+                    record.entity_type,
+                    record.entity_id,
+                    record.title,
+                    record.deleted_at,
+                    record.restored_at,
+                    i64::from(record.visible),
+                    origin_json,
+                    payload_json,
+                    record.purged_at,
+                ],
+            )
+            .map_err(|error| format!("无法保存最近删除记录：{error}"))?;
     }
 
     let mut day_keys = snapshot
@@ -838,7 +1181,19 @@ fn append_day_task(
         time: None,
         overdue_reviewed_at: None,
         category_id: None,
+        recurrence_id: None,
+        occurrence_date: None,
     })
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickCaptureResult {
+    pub destination: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daily_task: Option<TaskPayload>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inbox_task: Option<InboxTaskPayload>,
 }
 
 #[tauri::command]
@@ -846,9 +1201,61 @@ pub fn quick_capture_add_task(
     state: State<'_, DatabaseState>,
     title: String,
     date_key: String,
-) -> Result<TaskPayload, String> {
+    destination: String,
+) -> Result<QuickCaptureResult, String> {
     let mut connection = open_connection(&state.path)?;
-    append_day_task(&mut connection, &date_key, &title)
+    if destination == "inbox" {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return Err("空任务不能写入数据库".into());
+        }
+        let random_suffix: String = connection
+            .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
+            .map_err(|error| format!("无法生成任务标识：{error}"))?;
+        let now: String = connection
+            .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |row| {
+                row.get(0)
+            })
+            .map_err(|error| format!("无法读取当前时间：{error}"))?;
+        let task = InboxTaskPayload {
+            id: format!("inbox:{random_suffix}"),
+            title: trimmed.to_string(),
+            created_at: now.clone(),
+            updated_at: now,
+            category_id: None,
+        };
+        let sort_order: i64 = connection
+            .query_row(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM inbox_tasks",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("无法读取待安排任务顺序：{error}"))?;
+        connection
+            .execute(
+                "INSERT INTO inbox_tasks(id, title, sort_order, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    task.id,
+                    task.title,
+                    sort_order,
+                    task.created_at,
+                    task.updated_at,
+                ],
+            )
+            .map_err(|error| format!("无法保存待安排任务：{error}"))?;
+        return Ok(QuickCaptureResult {
+            destination,
+            daily_task: None,
+            inbox_task: Some(task),
+        });
+    }
+    let task = append_day_task(&mut connection, &date_key, &title)?;
+    Ok(QuickCaptureResult {
+        destination: "today".into(),
+        daily_task: Some(task),
+        inbox_task: None,
+    })
 }
 
 #[cfg(test)]
@@ -878,6 +1285,8 @@ mod tests {
                     time: Some("09:30".into()),
                     overdue_reviewed_at: Some("2026-07-25".into()),
                     category_id: Some("fitness".into()),
+                    recurrence_id: Some("recurrence-1".into()),
+                    occurrence_date: Some("2026-07-20".into()),
                 }],
             )]),
             daily_notes: BTreeMap::from([("2026-07-20".into(), "保持简单。".into())]),
@@ -908,6 +1317,8 @@ mod tests {
                                 time: None,
                                 overdue_reviewed_at: None,
                                 category_id: None,
+                                recurrence_id: None,
+                                occurrence_date: None,
                             }],
                         },
                     ),
@@ -922,6 +1333,38 @@ mod tests {
                 updated_at: "2026-07-26T08:00:00.000Z".into(),
                 achieved_at: None,
                 archived_at: None,
+            }],
+            recurrence_rules: vec![RecurrenceRulePayload {
+                id: "recurrence-1".into(),
+                title: "整理计划".into(),
+                frequency: "weekly".into(),
+                weekdays: vec![1],
+                starts_on: "2026-07-20".into(),
+                ends_on: None,
+                time: Some("09:30".into()),
+                category_id: Some("fitness".into()),
+                materialized_through: "2027-07-20".into(),
+                created_at: "2026-07-20T08:00:00.000Z".into(),
+                updated_at: "2026-07-20T08:00:00.000Z".into(),
+            }],
+            inbox_tasks: vec![InboxTaskPayload {
+                id: "inbox-1".into(),
+                title: "安排体检".into(),
+                created_at: "2026-07-20T08:00:00.000Z".into(),
+                updated_at: "2026-07-20T08:00:00.000Z".into(),
+                category_id: None,
+            }],
+            deleted_records: vec![DeletedRecordPayload {
+                id: "deleted:daily-task:old".into(),
+                entity_type: "daily-task".into(),
+                entity_id: "old".into(),
+                title: "旧任务".into(),
+                deleted_at: "2026-07-19T08:00:00.000Z".into(),
+                restored_at: None,
+                visible: true,
+                origin: serde_json::json!({ "dateKey": "2026-07-19" }),
+                payload: Some(serde_json::json!({ "id": "old", "title": "旧任务" })),
+                purged_at: None,
             }],
             week_reviews: BTreeMap::from([("2026-W30".into(), "本周完成了迁移测试。".into())]),
             settings: BTreeMap::from([("showCompletedTasks".into(), Value::Bool(false))]),
@@ -953,13 +1396,16 @@ mod tests {
             snapshot.period_plans["week"]["2026-W30"].tasks
         );
         assert_eq!(loaded.goals, snapshot.goals);
+        assert_eq!(loaded.recurrence_rules, snapshot.recurrence_rules);
+        assert_eq!(loaded.inbox_tasks, snapshot.inbox_tasks);
+        assert_eq!(loaded.deleted_records, snapshot.deleted_records);
         assert_eq!(loaded.settings, snapshot.settings);
     }
 
     #[test]
     fn schema_migration_creates_categories_and_task_reference() {
         let connection = test_connection();
-        assert_eq!(schema_version(&connection).expect("schema version"), 5);
+        assert_eq!(schema_version(&connection).expect("schema version"), 6);
         let categories_table: String = connection
             .query_row(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'categories'",
@@ -976,6 +1422,14 @@ mod tests {
             )
             .expect("category column");
         assert_eq!(category_column, "category_id");
+        let recurrence_column: String = connection
+            .query_row(
+                "SELECT name FROM pragma_table_info('tasks') WHERE name = 'recurrence_id'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("recurrence column");
+        assert_eq!(recurrence_column, "recurrence_id");
     }
 
     #[test]
@@ -1031,15 +1485,186 @@ mod tests {
             )
             .expect("create version 4 schema");
 
-        migrate_schema(&mut connection).expect("upgrade to version 5");
+        migrate_schema(&mut connection).expect("upgrade to version 6");
 
-        assert_eq!(schema_version(&connection).expect("schema version"), 5);
+        assert_eq!(schema_version(&connection).expect("schema version"), 6);
         let title: String = connection
             .query_row("SELECT title FROM tasks WHERE id = 'existing'", [], |row| {
                 row.get(0)
             })
             .expect("existing task");
         assert_eq!(title, "原有任务");
+    }
+
+    #[test]
+    fn schema_five_upgrades_to_six_preserves_categories_and_tasks() {
+        let mut connection = Connection::open_in_memory().expect("open version 5 database");
+        configure_connection(&connection).expect("configure version 5 database");
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                   version INTEGER PRIMARY KEY,
+                   applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                 );
+                 INSERT INTO schema_migrations(version) VALUES (1), (2), (3), (4), (5);
+                 CREATE TABLE plans (
+                   id TEXT PRIMARY KEY,
+                   period_type TEXT NOT NULL,
+                   period_key TEXT NOT NULL,
+                   note TEXT NOT NULL DEFAULT ''
+                 );
+                 CREATE TABLE tasks (
+                   id TEXT PRIMARY KEY,
+                   plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+                   title TEXT NOT NULL,
+                   completed INTEGER NOT NULL DEFAULT 0,
+                   sort_order INTEGER NOT NULL DEFAULT 0,
+                   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                   completed_at TEXT,
+                   deleted_at TEXT,
+                   scheduled_time TEXT,
+                   overdue_reviewed_at TEXT,
+                   category_id TEXT REFERENCES categories(id) ON DELETE RESTRICT
+                 );
+                 CREATE TABLE goals (
+                   id TEXT PRIMARY KEY,
+                   title TEXT NOT NULL,
+                   note TEXT NOT NULL DEFAULT '',
+                   status TEXT NOT NULL DEFAULT 'active',
+                   sort_order INTEGER NOT NULL DEFAULT 0,
+                   created_at TEXT NOT NULL,
+                   updated_at TEXT NOT NULL,
+                   achieved_at TEXT,
+                   archived_at TEXT
+                 );
+                 CREATE TABLE categories (
+                   id TEXT PRIMARY KEY,
+                   name TEXT NOT NULL COLLATE NOCASE UNIQUE
+                     CHECK (length(trim(name)) BETWEEN 1 AND 20),
+                   sort_order INTEGER NOT NULL DEFAULT 0,
+                   created_at TEXT NOT NULL
+                 );
+                 CREATE TABLE app_settings (
+                   key TEXT PRIMARY KEY,
+                   value TEXT NOT NULL,
+                   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                 );
+                 INSERT INTO categories(id, name, sort_order, created_at)
+                   VALUES ('fitness', '健身', 0, '2026-07-26T08:00:00.000Z');
+                 INSERT INTO plans(id, period_type, period_key, note)
+                   VALUES ('plan:day:2026-07-26', 'day', '2026-07-26', '');
+                 INSERT INTO tasks(id, plan_id, title, completed, sort_order, scheduled_time, category_id)
+                   VALUES ('existing', 'plan:day:2026-07-26', '原有任务', 0, 0, '09:30', 'fitness');",
+            )
+            .expect("create version 5 schema");
+
+        migrate_schema(&mut connection).expect("upgrade to version 6");
+
+        assert_eq!(schema_version(&connection).expect("schema version"), 6);
+
+        // new stage-one tables exist
+        let table_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'table'
+                 AND name IN ('recurrence_rules', 'inbox_tasks', 'deleted_records')",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count stage-one tables");
+        assert_eq!(table_count, 3);
+
+        // tasks gained recurrence columns
+        let occurrence_column_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('tasks')
+                 WHERE name IN ('recurrence_id', 'occurrence_date')",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count task recurrence columns");
+        assert_eq!(occurrence_column_count, 2);
+
+        // Existing data preserved
+        let (title, scheduled_time, category_id): (String, String, String) = connection
+            .query_row(
+                "SELECT title, scheduled_time, category_id FROM tasks WHERE id = 'existing'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("query existing task");
+        assert_eq!(title, "原有任务");
+        assert_eq!(scheduled_time, "09:30");
+        assert_eq!(category_id, "fitness");
+
+        let category_name: String = connection
+            .query_row(
+                "SELECT name FROM categories WHERE id = 'fitness'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("query category");
+        assert_eq!(category_name, "健身");
+    }
+
+    #[test]
+    fn snapshot_rejects_recurrence_rule_with_unknown_category() {
+        let mut connection = test_connection();
+        let mut snapshot = sample_snapshot();
+        snapshot.recurrence_rules[0].category_id = Some("missing-category".into());
+        let error = save_snapshot(&mut connection, &snapshot).unwrap_err();
+        assert!(error.contains("FOREIGN KEY"));
+    }
+
+    #[test]
+    fn snapshot_rejects_inbox_task_with_unknown_category() {
+        let mut connection = test_connection();
+        let mut snapshot = sample_snapshot();
+        let mut inbox = snapshot.inbox_tasks[0].clone();
+        inbox.category_id = Some("missing-category".into());
+        snapshot.inbox_tasks = vec![inbox];
+        let error = save_snapshot(&mut connection, &snapshot).unwrap_err();
+        assert!(error.contains("FOREIGN KEY"));
+    }
+
+    #[test]
+    fn snapshot_rejects_task_with_unknown_recurrence_rule() {
+        let mut connection = test_connection();
+        let mut snapshot = sample_snapshot();
+        snapshot.daily_tasks.get_mut("2026-07-20").unwrap()[0].recurrence_id =
+            Some("missing-rule".into());
+        let error = save_snapshot(&mut connection, &snapshot).unwrap_err();
+        assert!(error.contains("FOREIGN KEY"));
+    }
+
+    #[test]
+    fn snapshot_round_trips_recurrence_inbox_and_deleted_payloads() {
+        let mut connection = test_connection();
+        let snapshot = sample_snapshot();
+        save_snapshot(&mut connection, &snapshot).expect("save snapshot");
+        let loaded = load_snapshot(&connection).expect("load snapshot");
+
+        assert_eq!(loaded.recurrence_rules.len(), 1);
+        let rule = &loaded.recurrence_rules[0];
+        assert_eq!(rule.id, "recurrence-1");
+        assert_eq!(rule.frequency, "weekly");
+        assert_eq!(rule.weekdays, vec![1]);
+        assert_eq!(rule.starts_on, "2026-07-20");
+        assert_eq!(rule.time.as_deref(), Some("09:30"));
+        assert_eq!(rule.category_id.as_deref(), Some("fitness"));
+        assert_eq!(rule.materialized_through, "2027-07-20");
+
+        assert_eq!(loaded.inbox_tasks.len(), 1);
+        assert_eq!(loaded.inbox_tasks[0].id, "inbox-1");
+        assert_eq!(loaded.inbox_tasks[0].title, "安排体检");
+
+        assert_eq!(loaded.deleted_records.len(), 1);
+        let record = &loaded.deleted_records[0];
+        assert_eq!(record.entity_type, "daily-task");
+        assert_eq!(record.entity_id, "old");
+        assert_eq!(record.visible, true);
+        assert!(record.payload.is_some());
     }
 
     #[test]

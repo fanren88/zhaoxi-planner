@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   getNearbyTaskTimeOptions,
+  getSuggestedTaskTime,
   normalizeTaskTime,
   sortTasksByTime,
   TASK_TIME_OPTIONS,
@@ -26,6 +27,13 @@ test("normalizeTaskTime rejects incomplete or invalid values", () => {
   assert.equal(normalizeTaskTime(null), "");
 });
 
+test("getSuggestedTaskTime rounds the current time up to the next half hour", () => {
+  assert.equal(getSuggestedTaskTime(new Date(2026, 6, 29, 13, 23)), "13:30");
+  assert.equal(getSuggestedTaskTime(new Date(2026, 6, 29, 13, 30)), "13:30");
+  assert.equal(getSuggestedTaskTime(new Date(2026, 6, 29, 13, 31)), "14:00");
+  assert.equal(getSuggestedTaskTime(new Date(2026, 6, 29, 23, 59)), "23:30");
+});
+
 test("getNearbyTaskTimeOptions returns a compact window around the selected time", () => {
   assert.deepEqual(
     getNearbyTaskTimeOptions("14:15"),
@@ -38,6 +46,10 @@ test("getNearbyTaskTimeOptions returns a compact window around the selected time
   assert.deepEqual(
     getNearbyTaskTimeOptions("23:59"),
     ["21:30", "22:00", "22:30", "23:00", "23:30"],
+  );
+  assert.deepEqual(
+    getNearbyTaskTimeOptions("", 5, new Date(2026, 6, 29, 13, 23)),
+    ["12:30", "13:00", "13:30", "14:00", "14:30"],
   );
 });
 

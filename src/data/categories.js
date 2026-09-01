@@ -89,22 +89,41 @@ export function renameCategoryRecord(categories, categoryId, name) {
   return nextCategories;
 }
 
-export function getCategoryReferenceCount(tasksByDate, categoryId) {
-  return Object.values(tasksByDate || {}).reduce((count, tasks) => (
+export function getCategoryReferenceCount(
+  tasksByDate,
+  categoryId,
+  recurrenceRules = [],
+  inboxTasks = [],
+) {
+  const dailyCount = Object.values(tasksByDate || {}).reduce((count, tasks) => (
     count + (
       Array.isArray(tasks)
         ? tasks.filter((task) => task.categoryId === categoryId).length
         : 0
     )
   ), 0);
+  return dailyCount
+    + recurrenceRules.filter((rule) => rule.categoryId === categoryId).length
+    + inboxTasks.filter((task) => task.categoryId === categoryId).length;
 }
 
-export function isCategoryReferenced(tasksByDate, categoryId) {
-  return getCategoryReferenceCount(tasksByDate, categoryId) > 0;
+export function isCategoryReferenced(tasksByDate, categoryId, recurrenceRules, inboxTasks) {
+  return getCategoryReferenceCount(
+    tasksByDate,
+    categoryId,
+    recurrenceRules,
+    inboxTasks,
+  ) > 0;
 }
 
-export function deleteCategoryRecord(categories, tasksByDate, categoryId) {
-  if (isCategoryReferenced(tasksByDate, categoryId)) {
+export function deleteCategoryRecord(
+  categories,
+  tasksByDate,
+  categoryId,
+  recurrenceRules = [],
+  inboxTasks = [],
+) {
+  if (isCategoryReferenced(tasksByDate, categoryId, recurrenceRules, inboxTasks)) {
     throw new Error("先从相关任务中移除类别后再删除");
   }
   return categories.filter((category) => category.id !== categoryId);
