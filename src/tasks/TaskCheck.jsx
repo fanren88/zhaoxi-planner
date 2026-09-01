@@ -40,6 +40,7 @@ export function TaskCheck({
   onToggle,
   recurrence,
   recurrenceRule,
+  sourceDateKey,
   time,
   todayKey,
 }) {
@@ -120,6 +121,7 @@ export function TaskCheck({
   function handleDragStart(event) {
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/zhaoxi-task-id", id);
+    if (sourceDateKey) event.dataTransfer.setData("text/zhaoxi-task-date", sourceDateKey);
     event.currentTarget.classList.add("is-dragging");
   }
 

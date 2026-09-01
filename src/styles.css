@@ -1479,6 +1479,12 @@ button:active { transform: scale(0.97); }
   vertical-align: 1px;
 }
 
+.day-cell.is-drop-target {
+  background: var(--accent-tint);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.cell-task[draggable="true"] { cursor: grab; }
+
 .day-panel {
   position: relative;
   display: flex;

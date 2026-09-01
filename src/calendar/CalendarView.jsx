@@ -385,6 +385,19 @@ export function CalendarView({
                     className={`day-cell ${cell.inMonth ? "" : "is-outside"} ${isSelected ? "is-selected" : ""}`}
                     key={cell.key}
                     onClick={() => onSelectDate(cell.date)}
+                    onDragLeave={(event) => event.currentTarget.classList.remove("is-drop-target")}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      event.currentTarget.classList.add("is-drop-target");
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      event.currentTarget.classList.remove("is-drop-target");
+                      const taskId = event.dataTransfer.getData("text/zhaoxi-task-id");
+                      const sourceDateKey = event.dataTransfer.getData("text/zhaoxi-task-date");
+                      if (!taskId || !sourceDateKey || sourceDateKey === cell.key) return;
+                      onRescheduleTask(sourceDateKey, taskId, cell.key);
+                    }}
                     type="button"
                     aria-label={`${cell.date.getMonth() + 1}月${cell.date.getDate()}日`}
                   >
@@ -396,7 +409,16 @@ export function CalendarView({
                     </span>
                     <span className="cell-tasks">
                       {(calendarMode === "month" && isSelected ? [] : tasks.slice(0, calendarMode === "week" ? 6 : 2)).map((task) => (
-                        <span className={`cell-task ${task.completed ? "is-complete" : ""}`} key={task.id}>
+                        <span
+                          className={`cell-task ${task.completed ? "is-complete" : ""}`}
+                          draggable
+                          key={task.id}
+                          onDragStart={(event) => {
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData("text/zhaoxi-task-id", task.id);
+                            event.dataTransfer.setData("text/zhaoxi-task-date", cell.key);
+                          }}
+                        >
                           <IconCircle size={8} stroke={1.8} aria-hidden="true" />
                           {normalizeTaskTime(task.time) ? (
                             <time className="cell-task__time">{normalizeTaskTime(task.time)}</time>
@@ -611,6 +633,7 @@ export function CalendarView({
               recurrenceRule={task.recurrenceId
                 ? { ...recurrenceRuleMap.get(task.recurrenceId), occurrenceDate: task.occurrenceDate || selectedKey }
                 : undefined}
+              sourceDateKey={selectedKey}
               time={task.time}
               todayKey={todayKey}
             />
