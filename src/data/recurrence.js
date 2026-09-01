@@ -157,10 +157,15 @@ export function materializeRecurrences(
       .map((task) => `${task.recurrenceId}:${task.occurrenceDate}`),
   );
   const nextRules = [];
+  let changedTasks = false;
+  let changedRules = false;
 
   for (const input of recurrenceRules || []) {
     const rule = normalizeRecurrenceRule(input);
-    if (!rule || hasActiveDeletion(deletedRecords, "recurrence-rule", rule.id)) continue;
+    if (!rule || hasActiveDeletion(deletedRecords, "recurrence-rule", rule.id)) {
+      changedRules = true;
+      continue;
+    }
     const target = rule.endsOn && rule.endsOn < throughDate ? rule.endsOn : throughDate;
     for (const occurrenceDate of getOccurrenceDates(rule, target)) {
       const occurrenceKey = `${rule.id}:${occurrenceDate}`;
@@ -182,14 +187,15 @@ export function materializeRecurrences(
         },
       ];
       representedOccurrences.add(occurrenceKey);
+      changedTasks = true;
     }
-    nextRules.push({
-      ...rule,
-      materializedThrough: target > rule.materializedThrough ? target : rule.materializedThrough,
-    });
+    const materializedThrough = target > rule.materializedThrough ? target : rule.materializedThrough;
+    const nextRule = { ...rule, materializedThrough };
+    if (!changedRules && JSON.stringify(nextRule) !== JSON.stringify(input)) changedRules = true;
+    nextRules.push(nextRule);
   }
 
-  return { tasksByDate: nextTasks, recurrenceRules: nextRules };
+  return { tasksByDate: nextTasks, recurrenceRules: nextRules, changedTasks, changedRules };
 }
 
 function shiftWeekdaysForDateMove(weekdays, sourceDateKey, targetDateKey) {

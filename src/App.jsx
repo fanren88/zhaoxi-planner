@@ -117,8 +117,9 @@ import { SearchOverlay } from "./search/SearchOverlay.jsx";
 import { getICloudSyncPresentation } from "./sync/icloudSyncStatus.js";
 import { useICloudSync } from "./sync/useICloudSync.js";
 
-const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
-const MONTHS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
+import { WEEKDAYS, MONTHS, formatDay, formatDayLabel, parseKey, toKey } from "./data/dates.js";
+import { buildPlannerSearchIndex, searchPlanner } from "./data/searchIndex.js";
+
 const CALENDAR_MODES = [
   { key: "week", label: "周" },
   { key: "month", label: "月" },
@@ -255,6 +256,7 @@ function usePlannerData() {
   const timerRef = useRef(null);
   const savePromiseRef = useRef(null);
   const closingRef = useRef(false);
+  const lastPersistedRef = useRef(null);
 
   const saveNow = useCallback(async (force = false) => {
     if (!readyRef.current) return false;
@@ -266,22 +268,27 @@ function usePlannerData() {
 
     const savePromise = (async () => {
       let shouldSave = force || dirtyRef.current;
+      let wroteChanges = false;
       while (shouldSave) {
-        const hadDirtyChanges = dirtyRef.current;
         dirtyRef.current = false;
-        setSaveStatus("saving");
-        try {
-          await persistPlannerData(latestSnapshotRef.current);
-          if (hadDirtyChanges) {
-            window.dispatchEvent(new CustomEvent("zhaoxi:planner-saved"));
+        const serialized = JSON.stringify(latestSnapshotRef.current);
+        if (serialized !== lastPersistedRef.current) {
+          setSaveStatus("saving");
+          try {
+            await persistPlannerData(latestSnapshotRef.current);
+            lastPersistedRef.current = serialized;
+            wroteChanges = true;
+          } catch (error) {
+            dirtyRef.current = true;
+            setSaveError(getErrorMessage(error));
+            setSaveStatus("failed");
+            return false;
           }
-        } catch (error) {
-          dirtyRef.current = true;
-          setSaveError(getErrorMessage(error));
-          setSaveStatus("failed");
-          return false;
         }
         shouldSave = dirtyRef.current;
+      }
+      if (wroteChanges) {
+        window.dispatchEvent(new CustomEvent("zhaoxi:planner-saved"));
       }
       setSaveError("");
       setSaveStatus("saved");
@@ -305,27 +312,41 @@ function usePlannerData() {
       timerRef.current = null;
     }
 
+    // 与持久化 effect 相同的键序构造，保证恢复后的回写可被“内容未变”跳过
+    const nextSnapshot = {
+      categories: snapshot.categories || [],
+      dailyTasks: snapshot.dailyTasks,
+      dailyNotes: snapshot.dailyNotes,
+      periodPlans: snapshot.periodPlans,
+      goals: snapshot.goals || [],
+      recurrenceRules: snapshot.recurrenceRules || [],
+      inboxTasks: snapshot.inboxTasks || [],
+      deletedRecords: snapshot.deletedRecords || [],
+      weekReviews: snapshot.weekReviews || {},
+      settings: snapshot.settings,
+    };
     setSaveStatus("saving");
     try {
-      await persistPlannerData(snapshot);
+      await persistPlannerData(nextSnapshot);
+      lastPersistedRef.current = JSON.stringify(nextSnapshot);
     } catch (error) {
       setSaveError(getErrorMessage(error));
       setSaveStatus("failed");
       return false;
     }
 
-    latestSnapshotRef.current = snapshot;
-    dailyNotesRef.current = snapshot.dailyNotes;
+    latestSnapshotRef.current = nextSnapshot;
+    dailyNotesRef.current = nextSnapshot.dailyNotes;
     dirtyRef.current = false;
-    setCategories(snapshot.categories || []);
-    setTasksByDate(snapshot.dailyTasks);
-    setPlans(snapshot.periodPlans);
-    setGoals(snapshot.goals || []);
-    setRecurrenceRules(snapshot.recurrenceRules || []);
-    setInboxTasks(snapshot.inboxTasks || []);
-    setDeletedRecords(snapshot.deletedRecords || []);
-    setWeekReviews(snapshot.weekReviews || {});
-    setSettings(snapshot.settings);
+    setCategories(nextSnapshot.categories);
+    setTasksByDate(nextSnapshot.dailyTasks);
+    setPlans(nextSnapshot.periodPlans);
+    setGoals(nextSnapshot.goals);
+    setRecurrenceRules(nextSnapshot.recurrenceRules);
+    setInboxTasks(nextSnapshot.inboxTasks);
+    setDeletedRecords(nextSnapshot.deletedRecords);
+    setWeekReviews(nextSnapshot.weekReviews);
+    setSettings(nextSnapshot.settings);
     setSaveError("");
     setSaveStatus("saved");
     return true;
@@ -465,23 +486,6 @@ function usePlannerData() {
   };
 }
 
-function toKey(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function parseKey(dateKey) {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  return new Date(year, month - 1, day, 12);
-}
-
-function formatDayLabel(dateKey) {
-  const { date, weekday } = formatDay(parseKey(dateKey));
-  return `${date} ${weekday}`;
-}
-
 function periodKeyToDate(period, periodKey) {
   if (period === "week") {
     const match = /^(\d{4})-W(\d{2})$/.exec(periodKey);
@@ -501,14 +505,6 @@ function periodKeyToDate(period, periodKey) {
     return new Date(year, month - 1, 1, 12);
   }
   return new Date(Number(periodKey), 0, 1, 12);
-}
-
-function formatDay(date) {
-  const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
-  return {
-    date: `${date.getMonth() + 1}月${date.getDate()}日`,
-    weekday: weekdays[date.getDay()],
-  };
 }
 
 function buildCalendar(monthDate) {
@@ -1347,15 +1343,26 @@ function TaskCheck({
 function YearCalendarView({ monthDate, onOpenMonth, onSelectDate, selectedDate, showCompletedTasks, tasksByDate }) {
   const year = monthDate.getFullYear();
   const selectedKey = toKey(selectedDate);
+  const monthBuckets = useMemo(() => {
+    const buckets = Array.from({ length: 12 }, () => ({ tasks: [], completed: 0 }));
+    const prefix = `${year}-`;
+    for (const [dateKey, tasks] of Object.entries(tasksByDate)) {
+      if (!dateKey.startsWith(prefix)) continue;
+      const bucket = buckets[Number(dateKey.slice(5, 7)) - 1];
+      if (!bucket) continue;
+      for (const task of tasks) {
+        bucket.tasks.push(task);
+        if (task.completed) bucket.completed += 1;
+      }
+    }
+    return buckets;
+  }, [tasksByDate, year]);
 
   return (
     <div className="year-calendar-view" aria-label={`${year}年任务概览`}>
       {MONTHS.map((monthLabel, monthIndex) => {
-        const prefix = `${year}-${String(monthIndex + 1).padStart(2, "0")}-`;
-        const monthTasks = Object.entries(tasksByDate)
-          .filter(([dateKey]) => dateKey.startsWith(prefix))
-          .flatMap(([, tasks]) => tasks);
-        const completedCount = monthTasks.filter((task) => task.completed).length;
+        const monthTasks = monthBuckets[monthIndex].tasks;
+        const completedCount = monthBuckets[monthIndex].completed;
         const miniDays = buildMiniMonth(year, monthIndex);
 
         return (
@@ -1508,11 +1515,11 @@ function ListCalendarView({
   tasksByDate,
   todayKey,
 }) {
-  const groups = getCalendarListGroups({
+  const groups = useMemo(() => getCalendarListGroups({
     filter,
     monthDate,
     tasksByDate,
-  });
+  }), [filter, monthDate, tasksByDate]);
   const selectedKey = toKey(selectedDate);
   const recurrenceRuleMap = new Map(recurrenceRules.map((rule) => [rule.id, rule]));
   const scopeLabel = `${monthDate.getFullYear()}年${monthDate.getMonth() + 1}月`;
@@ -1970,10 +1977,20 @@ function CalendarView({
 }) {
   const monthCells = useMemo(() => buildCalendar(monthDate), [monthDate]);
   const weekCells = useMemo(() => buildWeek(selectedDate), [selectedDate]);
+  const visibleTasksByDate = useMemo(() => {
+    const map = new Map();
+    for (const [dateKey, tasks] of Object.entries(tasksByDate)) {
+      map.set(
+        dateKey,
+        sortTasksByTime(
+          showCompletedTasks ? tasks : tasks.filter((task) => !task.completed),
+        ),
+      );
+    }
+    return map;
+  }, [tasksByDate, showCompletedTasks]);
   const selectedKey = toKey(selectedDate);
-  const selectedTasks = sortTasksByTime((tasksByDate[selectedKey] || []).filter(
-    (task) => showCompletedTasks || !task.completed,
-  ));
+  const selectedTasks = visibleTasksByDate.get(selectedKey) || [];
   const overdueGroups = useMemo(
     () => getPendingOverdueGroups(tasksByDate, todayKey)
       .map(([dateKey, tasks]) => [dateKey, sortTasksByTime(tasks)]),
@@ -2233,9 +2250,7 @@ function CalendarView({
               {cells.map((cell, cellIndex) => {
                 const isSelected = cell.key === selectedKey;
                 const isToday = cell.key === todayKey;
-                const tasks = sortTasksByTime((tasksByDate[cell.key] || []).filter(
-                  (task) => showCompletedTasks || !task.completed,
-                ));
+                const tasks = visibleTasksByDate.get(cell.key) || [];
                 return (
                   <button
                     className={`day-cell ${cell.inMonth ? "" : "is-outside"} ${isSelected ? "is-selected" : ""}`}
@@ -4367,10 +4382,10 @@ export function App() {
       throughDate,
       deletedRecords,
     );
-    if (JSON.stringify(materialized.tasksByDate) !== JSON.stringify(tasksByDate)) {
+    if (materialized.changedTasks) {
       setTasksByDate(materialized.tasksByDate);
     }
-    if (JSON.stringify(materialized.recurrenceRules) !== JSON.stringify(recurrenceRules)) {
+    if (materialized.changedRules) {
       setRecurrenceRules(materialized.recurrenceRules);
     }
   }, [
@@ -4398,55 +4413,14 @@ export function App() {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    const out = [];
-    for (const [dateKey, tasks] of Object.entries(tasksByDate)) {
-      for (const task of tasks) {
-        if (task.title.toLowerCase().includes(q)) {
-          out.push({
-            taskId: task.id,
-            title: task.title,
-            completed: task.completed,
-            source: { kind: "day", dateKey, label: formatDayLabel(dateKey) },
-          });
-        }
-      }
-    }
-    for (const period of ["week", "month", "year"]) {
-      for (const plan of Object.values(plans[period] || {})) {
-        for (const task of plan.tasks || []) {
-          if (task.title.toLowerCase().includes(q)) {
-            out.push({
-              taskId: task.id,
-              title: task.title,
-              completed: task.completed,
-              source: {
-                kind: "period",
-                period,
-                periodKey: plan.periodKey,
-                label: plan.title || plan.periodKey,
-              },
-            });
-          }
-        }
-      }
-    }
-    for (const goal of goals) {
-      if (goal.title.toLowerCase().includes(q)) {
-        out.push({
-          goalId: goal.id,
-          resultId: `goal:${goal.id}`,
-          title: goal.title,
-          completed: goal.status === "achieved",
-          source: { kind: "goal", label: "长期目标" },
-        });
-      }
-    }
-    out.sort((a, b) => Number(a.completed) - Number(b.completed));
-    return out.slice(0, 50);
-  }, [goals, searchQuery, tasksByDate, plans]);
+  const searchIndex = useMemo(
+    () => buildPlannerSearchIndex({ goals, plans, tasksByDate }),
+    [goals, plans, tasksByDate],
+  );
+  const searchResults = useMemo(
+    () => searchPlanner(searchIndex, searchQuery),
+    [searchIndex, searchQuery],
+  );
 
   function handleSearchSelect(result) {
     setSearchOpen(false);

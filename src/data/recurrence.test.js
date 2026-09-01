@@ -74,3 +74,50 @@ test("materialization is stable, does not duplicate, and preserves edited occurr
   assert.equal(second.tasksByDate["2028-03-01"][0].completed, true);
 });
 
+test("materialization reports whether tasks or rules changed", () => {
+  const existing = {
+    "2028-03-01": [{
+      id: recurringTaskId("rule-1", "2028-02-28"),
+      title: "去健身房",
+      completed: false,
+      recurrenceId: "rule-1",
+      occurrenceDate: "2028-02-28",
+    }],
+  };
+  const first = materializeRecurrences(existing, [rule({ frequency: "daily" })], "2028-03-02");
+  assert.equal(first.changedTasks, true);
+  assert.equal(first.changedRules, true);
+
+  const second = materializeRecurrences(
+    first.tasksByDate,
+    first.recurrenceRules,
+    "2028-03-02",
+  );
+  assert.equal(second.changedTasks, false);
+  assert.equal(second.changedRules, false);
+});
+
+test("materialization flags a rule dropped by an active deletion", () => {
+  const recurringRule = rule({ frequency: "daily" });
+  const first = materializeRecurrences({}, [recurringRule], "2028-03-01");
+  const stable = materializeRecurrences(
+    first.tasksByDate,
+    first.recurrenceRules,
+    "2028-03-01",
+  );
+  assert.equal(stable.changedRules, false);
+
+  const deleted = materializeRecurrences(
+    stable.tasksByDate,
+    stable.recurrenceRules,
+    "2028-03-01",
+    [{
+      entityType: "recurrence-rule",
+      entityId: "rule-1",
+      deletedAt: "2028-03-02T00:00:00.000Z",
+    }],
+  );
+  assert.equal(deleted.changedRules, true);
+  assert.equal(deleted.recurrenceRules.length, 0);
+});
+
