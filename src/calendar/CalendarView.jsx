@@ -138,6 +138,41 @@ export function CalendarView({
     return () => window.clearTimeout(timer);
   }, [pendingFocusTaskId, onClearPendingFocus]);
 
+  useEffect(() => {
+    function isEditableTarget(target) {
+      return target instanceof HTMLElement
+        && (target.isContentEditable
+          || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+    }
+    const handler = (event) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      const modeIndex = Number(event.key) - 1;
+      if (modeIndex >= 0 && modeIndex < CALENDAR_MODES.length) {
+        event.preventDefault();
+        setCalendarMode(CALENDAR_MODES[modeIndex].key);
+        setPickerOpen(false);
+        return;
+      }
+      if (event.key === "t" || event.key === "T") {
+        event.preventDefault();
+        onToday();
+        setPickerOpen(false);
+        return;
+      }
+      if ((event.key === "n" || event.key === "N") && !isEditableTarget(event.target)) {
+        event.preventDefault();
+        if (dayPanelCollapsed) {
+          expandDayPanel();
+          window.requestAnimationFrame(() => inputRef.current?.focus());
+        } else {
+          inputRef.current?.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [dayPanelCollapsed, onToday]);
+
   function togglePicker() {
     setPickerYear(monthDate.getFullYear());
     setPickerOpen((current) => !current);

@@ -34,5 +34,26 @@
     "description": "退出浮层或当前编辑状态",
     "display": "Esc",
     "scope": "app"
+  },
+  {
+    "id": "view-switch",
+    "label": "切换日历视图",
+    "description": "在周、月、年、列表、整理五个视图间切换",
+    "display": "⌘1 – ⌘5",
+    "scope": "app"
+  },
+  {
+    "id": "new-task",
+    "label": "新建任务",
+    "description": "聚焦右侧栏的任务输入框",
+    "display": "⌘N",
+    "scope": "app"
+  },
+  {
+    "id": "today",
+    "label": "回到今天",
+    "description": "日历跳回今天并选中当天",
+    "display": "⌘T",
+    "scope": "app"
   }
 ]
