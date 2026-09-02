@@ -184,6 +184,11 @@ export function CalendarView({
     setPickerOpen(false);
   }
 
+  function chooseYear(year) {
+    onJumpToMonth(year, monthDate.getMonth());
+    setPickerOpen(false);
+  }
+
   function changeVisiblePeriod(delta) {
     if (calendarMode === "week") onWeekChange(delta);
     else if (calendarMode === "year") onJumpToMonth(monthDate.getFullYear() + delta, 0);
@@ -242,7 +247,7 @@ export function CalendarView({
       >
         <header className="calendar-header">
           <div className="calendar-title-area">
-            {usesMonthPicker ? (
+            {usesMonthPicker || calendarMode === "year" ? (
               <div className="month-title-wrap" ref={monthPickerWrapRef}>
                 <h1>
                   <button
@@ -252,13 +257,20 @@ export function CalendarView({
                     onClick={togglePicker}
                     type="button"
                   >
-                    <span>{monthDate.getFullYear()}年{monthDate.getMonth() + 1}月</span>
+                    <span>
+                      {monthDate.getFullYear()}年
+                      {usesMonthPicker ? `${monthDate.getMonth() + 1}月` : ""}
+                    </span>
                     <IconChevronDown size={23} stroke={1.45} aria-hidden="true" />
                   </button>
                 </h1>
 
                 {pickerOpen ? (
-                  <div className="year-month-picker" role="dialog" aria-label="选择年份和月份">
+                  <div
+                    aria-label={usesMonthPicker ? "选择年份和月份" : "选择年份"}
+                    className={`year-month-picker ${usesMonthPicker ? "" : "is-year-only"}`}
+                    role="dialog"
+                  >
                     <div className="picker-year-row">
                       <button aria-label="上一年" onClick={() => setPickerYear((year) => year - 1)} type="button">
                         <IconChevronLeft size={20} stroke={1.6} />
@@ -272,6 +284,11 @@ export function CalendarView({
                             const nextYear = Number(event.target.value);
                             if (nextYear >= 1900 && nextYear <= 2100) setPickerYear(nextYear);
                           }}
+                          onKeyDown={(event) => {
+                            if (event.key !== "Enter") return;
+                            event.preventDefault();
+                            chooseYear(pickerYear);
+                          }}
                           type="number"
                           value={pickerYear}
                         />
@@ -281,21 +298,27 @@ export function CalendarView({
                         <IconChevronRight size={20} stroke={1.6} />
                       </button>
                     </div>
-                    <div className="picker-month-grid">
-                      {MONTHS.map((label, monthIndex) => {
-                        const isCurrent = pickerYear === monthDate.getFullYear() && monthIndex === monthDate.getMonth();
-                        return (
-                          <button
-                            aria-label={`${pickerYear}年${monthIndex + 1}月`}
-                            aria-pressed={isCurrent}
-                            className={isCurrent ? "is-current" : ""}
-                            key={label}
-                            onClick={() => chooseMonth(monthIndex)}
-                            type="button"
-                          >{label}</button>
-                        );
-                      })}
-                    </div>
+                    {usesMonthPicker ? (
+                      <div className="picker-month-grid">
+                        {MONTHS.map((label, monthIndex) => {
+                          const isCurrent = pickerYear === monthDate.getFullYear() && monthIndex === monthDate.getMonth();
+                          return (
+                            <button
+                              aria-label={`${pickerYear}年${monthIndex + 1}月`}
+                              aria-pressed={isCurrent}
+                              className={isCurrent ? "is-current" : ""}
+                              key={label}
+                              onClick={() => chooseMonth(monthIndex)}
+                              type="button"
+                            >{label}</button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <button className="picker-year-jump" onClick={() => chooseYear(pickerYear)} type="button">
+                        跳转到 {pickerYear} 年
+                      </button>
+                    )}
                   </div>
                 ) : null}
               </div>
@@ -303,7 +326,7 @@ export function CalendarView({
               <h1>待整理</h1>
             ) : calendarMode === "week" ? (
               <h1 className="week-range-title">{formatWeekRange(weekCells)}</h1>
-            ) : <h1>{monthDate.getFullYear()}年</h1>}
+            ) : null}
 
           </div>
           <div className="month-actions">

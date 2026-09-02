@@ -1021,6 +1021,21 @@ button:active { transform: scale(0.97); }
   transform-origin: top left;
 }
 
+.year-month-picker.is-year-only { width: 208px; }
+
+.picker-year-jump {
+  width: 100%;
+  min-height: 38px;
+  border-radius: var(--r-thumb);
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color 180ms var(--ease-out-quart);
+}
+.picker-year-jump:hover { background: var(--accent-link); }
+
 .picker-year-row {
   display: grid;
   grid-template-columns: 44px 1fr 44px;
