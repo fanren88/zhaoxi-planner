@@ -204,7 +204,7 @@ mod tests {
             .map(|shortcut| shortcut.id.as_str())
             .collect::<HashSet<_>>();
 
-        assert_eq!(shortcuts.len(), 5);
+        assert_eq!(shortcuts.len(), 8);
         assert_eq!(ids.len(), shortcuts.len());
         assert!(shortcuts.iter().any(|shortcut| {
             shortcut.id == "quick-capture"

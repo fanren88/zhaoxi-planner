@@ -38,6 +38,43 @@ test("normalizes categories and clears dangling task references", () => {
   assert.equal("categoryId" in normalized.dailyTasks["2026-07-26"][1], false);
 });
 
+test("keeps valid task priorities and cleans invalid ones", () => {
+  const normalized = normalizePlannerSnapshot({
+    dailyTasks: {
+      "2026-09-03": [
+        { id: "keep", title: "重要", completed: false, priority: "high" },
+        { id: "clean", title: "非法", completed: false, priority: "urgent" },
+        { id: "unset", title: "未设置", completed: false },
+      ],
+    },
+    inboxTasks: [
+      { id: "inbox-1", title: "待安排", priority: "low" },
+      { id: "inbox-2", title: "非法待安排", priority: "none" },
+    ],
+  });
+
+  assert.equal(normalized.dailyTasks["2026-09-03"][0].priority, "high");
+  assert.equal("priority" in normalized.dailyTasks["2026-09-03"][1], false);
+  assert.equal("priority" in normalized.dailyTasks["2026-09-03"][2], false);
+  assert.equal(normalized.inboxTasks[0].priority, "low");
+  assert.equal("priority" in normalized.inboxTasks[1], false);
+});
+
+test("keeps valid inbox notes and target dates and cleans invalid ones", () => {
+  const normalized = normalizePlannerSnapshot({
+    inboxTasks: [
+      { id: "keep", title: "换雪胎", note: "  入冬前  ", targetDate: "2026-11-15" },
+      { id: "clean-note", title: "空备注", note: "   " },
+      { id: "clean-date", title: "坏日期", targetDate: "2026-11-5" },
+    ],
+  });
+
+  assert.equal(normalized.inboxTasks[0].note, "入冬前");
+  assert.equal(normalized.inboxTasks[0].targetDate, "2026-11-15");
+  assert.equal("note" in normalized.inboxTasks[1], false);
+  assert.equal("targetDate" in normalized.inboxTasks[2], false);
+});
+
 test("preserves multiple plans for the same period type", () => {
   const normalized = normalizePeriodPlans({
     week: {

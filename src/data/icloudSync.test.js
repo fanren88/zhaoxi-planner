@@ -19,7 +19,7 @@ function snapshot(overrides = {}) {
     inboxTasks: [],
     deletedRecords: [],
     weekReviews: {},
-    settings: { showCompletedTasks: true, theme: "auto" },
+    settings: { accent: "blue", showCompletedTasks: true, showLunarLabels: true, skin: "default", theme: "auto" },
     ...overrides,
   };
 }
@@ -454,4 +454,15 @@ test("purged 7-day tombstone still blocks the same instance", () => {
   });
   const merged = mergePlannerSnapshots(base, local, remote, true);
   assert.equal(merged.dailyTasks["2026-07-01"]?.length || 0, 0);
+});
+
+test("three-way merge keeps a task priority set on one side", () => {
+  const task = { id: "gym", title: "去健身房", completed: false };
+  const base = snapshot({ dailyTasks: { "2026-09-03": [task] } });
+  const local = snapshot({
+    dailyTasks: { "2026-09-03": [{ ...task, priority: "high" }] },
+  });
+
+  const merged = mergePlannerSnapshots(base, local, base, true);
+  assert.equal(merged.dailyTasks["2026-09-03"][0].priority, "high");
 });

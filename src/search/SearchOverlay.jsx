@@ -2,22 +2,24 @@ import { useEffect, useMemo, useRef } from "react";
 
 const GROUP_LABEL = {
   day: "日任务",
+  inbox: "待办",
   week: "周计划",
   month: "月计划",
   year: "年计划",
   "long-term": "长期目标",
 };
 
-const GROUP_ORDER = ["day", "week", "month", "year", "long-term"];
+const GROUP_ORDER = ["day", "inbox", "week", "month", "year", "long-term"];
 
 function groupOf(result) {
   if (result.source.kind === "day") return "day";
+  if (result.source.kind === "inbox") return "inbox";
   if (result.source.kind === "goal") return "long-term";
   return result.source.period;
 }
 
 function buildGroups(results) {
-  const buckets = { day: [], week: [], month: [], year: [], "long-term": [] };
+  const buckets = { day: [], inbox: [], week: [], month: [], year: [], "long-term": [] };
   results.forEach((result, index) => {
     buckets[groupOf(result)].push({ result, flatIndex: index });
   });

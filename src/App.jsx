@@ -41,8 +41,9 @@ import {
   upsertDeletedRecord,
 } from "./data/deletedRecords.js";
 import {
-  createInboxTask,
-  scheduleAllInboxTasks,
+  setDailyTaskPriority,
+} from "./data/priority.js";
+import {
   scheduleInboxTask,
 } from "./data/inboxTasks.js";
 import {
@@ -188,7 +189,7 @@ export function App() {
     saveNow,
   });
 
-  useTheme(settings.theme);
+  useTheme(settings.theme, settings.accent, settings.skin);
 
   const handleNotificationClick = useCallback(({ dateKey, taskId }) => {
     const date = parseKey(dateKey);
@@ -297,8 +298,8 @@ export function App() {
   }, []);
 
   const searchIndex = useMemo(
-    () => buildPlannerSearchIndex({ goals, plans, tasksByDate }),
-    [goals, plans, tasksByDate],
+    () => buildPlannerSearchIndex({ goals, plans, tasksByDate, inboxTasks }),
+    [goals, plans, tasksByDate, inboxTasks],
   );
   const searchResults = useMemo(
     () => searchPlanner(searchIndex, searchQuery),
@@ -315,6 +316,8 @@ export function App() {
       setActiveView("calendar");
       setMonthDate(new Date(date.getFullYear(), date.getMonth(), 1));
       setSelectedDate(date);
+    } else if (result.source.kind === "inbox") {
+      // 待办已无界面区块，仅关闭搜索，不跳转
     } else if (result.source.kind === "goal") {
       setActiveView("plan");
       setPlanFocusRequest({
@@ -587,54 +590,6 @@ export function App() {
     }
   }
 
-  function addInboxTask(title, categoryId = "") {
-    const task = createInboxTask({
-      id: createTaskId("inbox"),
-      title,
-      categoryId,
-    });
-    setInboxTasks((current) => [...current, task]);
-  }
-
-  function editInboxTask(taskId, title) {
-    setInboxTasks((current) => current.map((task) => (
-      task.id === taskId
-        ? { ...task, title: title.trim(), updatedAt: new Date().toISOString() }
-        : task
-    )));
-  }
-
-  function deleteInboxTask(taskId) {
-    const task = inboxTasks.find((item) => item.id === taskId);
-    if (!task) return;
-    const record = createDeletedRecord({
-      entityType: "inbox-task",
-      entityId: task.id,
-      title: task.title,
-      origin: { location: "inbox" },
-      payload: task,
-    });
-    setInboxTasks((current) => current.filter((item) => item.id !== taskId));
-    replaceDeletedRecord(record);
-  }
-
-  function arrangeInboxTask(taskId, dateKey) {
-    const result = scheduleInboxTask(
-      inboxTasks,
-      tasksByDate,
-      taskId,
-      dateKey,
-    );
-    setInboxTasks(result.inboxTasks);
-    setTasksByDate(result.tasksByDate);
-  }
-
-  function arrangeAllInboxToday() {
-    const result = scheduleAllInboxTasks(inboxTasks, tasksByDate, todayKey);
-    setInboxTasks(result.inboxTasks);
-    setTasksByDate(result.tasksByDate);
-  }
-
   // 整理视图批量移动：重复任务按“仅此任务”处理，不逐个弹作用域弹窗
   function batchRescheduleItems(items, targetDateKey) {
     if (!targetDateKey) return;
@@ -650,6 +605,66 @@ export function App() {
     }
     if (nextTasks !== tasksByDate) setTasksByDate(nextTasks);
     if (nextInbox !== inboxTasks) setInboxTasks(nextInbox);
+  }
+
+  // 整理视图批量删除：与单删一样进最近删除；重复任务按“仅此任务”处理
+  function batchDeleteItems({ day = [], inbox = [] } = {}) {
+    const now = new Date().toISOString();
+    const records = [];
+    const doomedDates = new Map();
+    for (const { dateKey, taskId } of day) {
+      const task = (tasksByDate[dateKey] || []).find((item) => item.id === taskId);
+      if (!task) continue;
+      records.push(createDeletedRecord({
+        entityType: "daily-task",
+        entityId: task.id,
+        title: task.title,
+        origin: { dateKey },
+        payload: task,
+      }, now));
+      if (!doomedDates.has(dateKey)) doomedDates.set(dateKey, new Set());
+      doomedDates.get(dateKey).add(taskId);
+    }
+    const doomedInbox = new Set();
+    for (const task of inboxTasks) {
+      if (!inbox.includes(task.id)) continue;
+      records.push(createDeletedRecord({
+        entityType: "inbox-task",
+        entityId: task.id,
+        title: task.title,
+        origin: { location: "inbox" },
+        payload: task,
+      }, now));
+      doomedInbox.add(task.id);
+    }
+    if (!records.length) return;
+    if (doomedDates.size) {
+      setTasksByDate((current) => {
+        const next = { ...current };
+        for (const [dateKey, ids] of doomedDates) {
+          next[dateKey] = (next[dateKey] || []).filter((item) => !ids.has(item.id));
+        }
+        return next;
+      });
+    }
+    if (doomedInbox.size) {
+      setInboxTasks((current) => current.filter((item) => !doomedInbox.has(item.id)));
+    }
+    for (const record of records) replaceDeletedRecord(record);
+  }
+
+  // 周回顾：把一条待办捞进指定周的周计划（移动语义，同排期一样不留删除记录）
+  function moveInboxTaskToWeekPlan(taskId, periodKey) {
+    const task = inboxTasks.find((item) => item.id === taskId);
+    if (!task) return;
+    updatePeriodPlan("week", { periodKey, note: "", tasks: [] }, (current) => ({
+      ...current,
+      tasks: [
+        ...current.tasks,
+        { id: createTaskId(`week-${periodKey}`), title: task.title, completed: false },
+      ],
+    }));
+    setInboxTasks((current) => current.filter((item) => item.id !== taskId));
   }
 
   function createCategory(name) {
@@ -691,6 +706,17 @@ export function App() {
     setTasksByDate((current) => (
       setDailyTaskCategory(current, dateKey, taskId, categoryId, categories)
     ));
+  }
+
+  async function updateTaskPriority(dateKey, taskId, priority) {
+    const task = (tasksByDate[dateKey] || []).find((item) => item.id === taskId);
+    const scope = await requestTaskScope(task, "修改优先级");
+    if (!scope) return;
+    if (
+      scope === "future"
+      && splitRecurringSeries(dateKey, task, { priority: priority || undefined })
+    ) return;
+    setTasksByDate((current) => setDailyTaskPriority(current, dateKey, taskId, priority));
   }
 
   function updateWeekReview(periodKey, value) {
@@ -1068,12 +1094,10 @@ export function App() {
       {activeView === "calendar" ? (
         <CalendarView
           categories={categories}
-          inboxTasks={inboxTasks}
           monthDate={monthDate}
           pendingFocusTaskId={pendingFocusTaskId}
           recurrenceRules={recurrenceRules}
           onAddTask={addTask}
-          onAddInboxTask={addInboxTask}
           onCategoryChangeTask={updateTaskCategory}
           onClearPendingFocus={() => setPendingFocusTaskId(null)}
           onCreateCategory={createCategory}
@@ -1084,12 +1108,10 @@ export function App() {
           onMonthChange={changeMonth}
           onMoveTask={moveTask}
           onMoveAllOverdue={moveAllOverdueToToday}
+          onPriorityChangeTask={updateTaskPriority}
           onRecurrenceChange={updateRecurrenceSchedule}
-          onDeleteInboxTask={deleteInboxTask}
-          onEditInboxTask={editInboxTask}
+          onDeleteSelectedItems={batchDeleteItems}
           onRescheduleTask={rescheduleTask}
-          onScheduleAllInbox={arrangeAllInboxToday}
-          onScheduleInboxTask={arrangeInboxTask}
           onBatchReschedule={batchRescheduleItems}
           onTimeChangeTask={updateTaskTime}
           onWeekChange={changeWeek}
@@ -1100,6 +1122,7 @@ export function App() {
           saveError={saveError}
           saveStatus={saveStatus}
           showCompletedTasks={settings.showCompletedTasks}
+          showLunarLabels={settings.showLunarLabels}
           onRetrySave={retrySave}
           tasksByDate={tasksByDate}
           todayKey={todayKey}
@@ -1134,7 +1157,10 @@ export function App() {
           tasksByDate={tasksByDate}
           plans={plans}
           weekReviews={weekReviews}
+          inboxTasks={inboxTasks}
+          todayKey={todayKey}
           onUpdateReview={updateWeekReview}
+          onMoveInboxToWeekPlan={moveInboxTaskToWeekPlan}
           saveStatus={saveStatus}
           saveError={saveError}
           onRetrySave={retrySave}

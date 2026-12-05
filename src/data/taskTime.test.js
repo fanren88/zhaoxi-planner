@@ -67,3 +67,31 @@ test("sortTasksByTime places timed tasks first and keeps stable order", () => {
     ["early-1", "early-2", "late", "all-day-1", "all-day-2"],
   );
 });
+
+test("sortTasksByTime ranks untimed tasks by priority then stable order", () => {
+  const tasks = [
+    { id: "none-1", title: "无优先级" },
+    { id: "low", title: "低", priority: "low" },
+    { id: "high", title: "高", priority: "high" },
+    { id: "none-2", title: "无优先级二" },
+    { id: "medium", title: "中", priority: "medium" },
+  ];
+
+  assert.deepEqual(
+    sortTasksByTime(tasks).map((task) => task.id),
+    ["high", "medium", "low", "none-1", "none-2"],
+  );
+});
+
+test("sortTasksByTime breaks same-time ties by priority", () => {
+  const tasks = [
+    { id: "nine-low", title: "低", time: "09:00", priority: "low" },
+    { id: "nine-high", title: "高", time: "09:00", priority: "high" },
+    { id: "eight-none", title: "无", time: "08:00" },
+  ];
+
+  assert.deepEqual(
+    sortTasksByTime(tasks).map((task) => task.id),
+    ["eight-none", "nine-high", "nine-low"],
+  );
+});

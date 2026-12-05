@@ -5248,7 +5248,7 @@ dependencies = [
 
 [[package]]
 name = "zhaoxi"
-version = "0.22.0"
+version = "0.31.0"
 dependencies = [
  "block2",
  "log",

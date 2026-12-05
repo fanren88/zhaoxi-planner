@@ -112,3 +112,10 @@ export function formatOverdueDateLabel(dateKey, todayKey) {
   if (dateKey >= offsetDateKey(todayKey, -7)) return `最近 7 天 · ${dateLabel}`;
   return `更早 · ${dateLabel}`;
 }
+
+export function formatTargetDateLabel(dateKey, todayKey) {
+  if (dateKey === todayKey) return "今天";
+  if (dateKey === offsetDateKey(todayKey, 1)) return "明天";
+  const date = parseKey(dateKey);
+  return `${date.getMonth() + 1}月${date.getDate()}日`;
+}

@@ -1,4 +1,5 @@
 import { normalizePlannerSnapshot } from "./plannerStore.js";
+import { PRIORITY_VALUES } from "./priority.js";
 
 export const BACKUP_FORMAT = "com.zhaoxi.planner.backup";
 export const BACKUP_VERSION = 3;
@@ -30,6 +31,7 @@ function validateTask(task, { allowCategory = false, categoryIds = new Set() } =
     Object.hasOwn(task, "occurrenceDate")
     && !/^\d{4}-\d{2}-\d{2}$/.test(task.occurrenceDate)
   ) return false;
+  if (Object.hasOwn(task, "priority") && !PRIORITY_VALUES.includes(task.priority)) return false;
   if (!Object.hasOwn(task, "categoryId")) return true;
   return allowCategory
     && typeof task.categoryId === "string"
@@ -116,6 +118,7 @@ function validateRecurrenceRules(rules, categoryIds, required) {
       || (rule.endsOn && rule.endsOn < rule.startsOn)
       || (rule.time !== undefined && !isValidTime(rule.time))
       || (rule.categoryId && !categoryIds.has(rule.categoryId))
+      || (rule.priority !== undefined && !PRIORITY_VALUES.includes(rule.priority))
     ) {
       return false;
     }
@@ -141,6 +144,9 @@ function validateInboxTasks(tasks, categoryIds, required) {
       || typeof task.title !== "string"
       || !task.title.trim()
       || (task.categoryId && !categoryIds.has(task.categoryId))
+      || (task.priority !== undefined && !PRIORITY_VALUES.includes(task.priority))
+      || (task.note !== undefined && typeof task.note !== "string")
+      || (task.targetDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(task.targetDate))
     ) {
       return false;
     }

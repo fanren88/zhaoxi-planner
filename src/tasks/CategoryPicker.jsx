@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { IconCheck, IconTag } from "@tabler/icons-react";
-import { useDismissiblePopover } from "../hooks/usePopovers.js";
+import { useAnchoredPopover, useDismissiblePopover } from "../hooks/usePopovers.js";
 import { getErrorMessage } from "../utils/errors.js";
 
 export function CategoryPicker({
@@ -15,10 +16,13 @@ export function CategoryPicker({
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const wrapRef = useRef(null);
+  const triggerRef = useRef(null);
+  const popoverRef = useRef(null);
   const inputRef = useRef(null);
+  const position = useAnchoredPopover(open, triggerRef, popoverRef, "end", ".day-panel");
   const selectedCategory = categories.find((category) => category.id === value);
 
-  useDismissiblePopover(open, wrapRef, setOpen);
+  useDismissiblePopover(open, wrapRef, setOpen, popoverRef);
 
   useEffect(() => {
     if (!open) {
@@ -60,14 +64,21 @@ export function CategoryPicker({
         aria-label={`${selectedCategory ? "修改" : "设置"}任务类别：${label}`}
         className={`category-picker__trigger${selectedCategory ? " has-value" : ""}${showLabel ? " shows-label" : ""}`}
         onClick={() => setOpen((current) => !current)}
+        ref={triggerRef}
         title={selectedCategory ? `类别：${selectedCategory.name}` : "设置类别"}
         type="button"
       >
         <IconTag size={showLabel ? 18 : 16} stroke={1.65} aria-hidden="true" />
         {showLabel ? <span>{selectedCategory?.name || "类别"}</span> : null}
       </button>
-      {open ? (
-        <div className="category-popover" role="dialog" aria-label={`设置“${label}”的类别`}>
+      {open ? createPortal(
+        <div
+          aria-label={`设置“${label}”的类别`}
+          className="category-popover"
+          ref={popoverRef}
+          role="dialog"
+          style={position}
+        >
           <div className="category-popover__options" role="listbox" aria-label="已有类别">
             <button
               aria-selected={!value}
@@ -110,7 +121,8 @@ export function CategoryPicker({
             <button disabled={!draft.trim()} onClick={createCategory} type="button">新建</button>
           </div>
           {error ? <p className="category-popover__error" role="alert">{error}</p> : null}
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

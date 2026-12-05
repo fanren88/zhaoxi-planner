@@ -8,7 +8,7 @@ use std::{
 };
 use tauri::State;
 
-const CURRENT_SCHEMA_VERSION: i64 = 6;
+const CURRENT_SCHEMA_VERSION: i64 = 8;
 const LEGACY_MIGRATION_KEY: &str = "legacy_local_storage_v1";
 
 #[derive(Debug)]
@@ -38,6 +38,8 @@ pub struct TaskPayload {
     pub recurrence_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurrence_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -94,6 +96,8 @@ pub struct RecurrenceRulePayload {
     pub time: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
     pub materialized_through: String,
     pub created_at: String,
     pub updated_at: String,
@@ -108,6 +112,12 @@ pub struct InboxTaskPayload {
     pub updated_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_date: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -393,9 +403,41 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), String> {
                  CREATE INDEX tasks_recurrence_occurrence_idx
                    ON tasks(recurrence_id, occurrence_date);",
             )
-            .map_err(|error| format!("无法创建重复任务、待安排和最近删除结构：{error}"))?;
+            .map_err(|error| format!("无法创建重复任务、待办和最近删除结构：{error}"))?;
         transaction
             .execute("INSERT INTO schema_migrations(version) VALUES (6)", [])
+            .map_err(|error| format!("无法记录数据库版本：{error}"))?;
+    }
+
+    if current_version < 7 {
+        transaction
+            .execute_batch(
+                "ALTER TABLE tasks ADD COLUMN priority TEXT
+                   CHECK (priority IS NULL OR priority IN ('high', 'medium', 'low'));
+
+                 ALTER TABLE inbox_tasks ADD COLUMN priority TEXT
+                   CHECK (priority IS NULL OR priority IN ('high', 'medium', 'low'));
+
+                 ALTER TABLE recurrence_rules ADD COLUMN priority TEXT
+                   CHECK (priority IS NULL OR priority IN ('high', 'medium', 'low'));",
+            )
+            .map_err(|error| format!("无法添加任务优先级字段：{error}"))?;
+        transaction
+            .execute("INSERT INTO schema_migrations(version) VALUES (7)", [])
+            .map_err(|error| format!("无法记录数据库版本：{error}"))?;
+    }
+
+    if current_version < 8 {
+        transaction
+            .execute_batch(
+                "ALTER TABLE inbox_tasks ADD COLUMN note TEXT;
+
+                 ALTER TABLE inbox_tasks ADD COLUMN target_date TEXT
+                   CHECK (target_date IS NULL OR length(target_date) = 10);",
+            )
+            .map_err(|error| format!("无法添加待办备注与预定日期字段：{error}"))?;
+        transaction
+            .execute("INSERT INTO schema_migrations(version) VALUES (8)", [])
             .map_err(|error| format!("无法记录数据库版本：{error}"))?;
     }
 
@@ -430,7 +472,7 @@ fn database_is_empty(connection: &Connection) -> Result<bool, String> {
         .query_row("SELECT COUNT(*) FROM inbox_tasks", [], |row| {
             row.get::<_, i64>(0)
         })
-        .map_err(|error| format!("无法检查待安排任务：{error}"))?;
+        .map_err(|error| format!("无法检查待办任务：{error}"))?;
     let recurrence_count = connection
         .query_row("SELECT COUNT(*) FROM recurrence_rules", [], |row| {
             row.get::<_, i64>(0)
@@ -490,10 +532,10 @@ fn load_snapshot(connection: &Connection) -> Result<PlannerSnapshot, String> {
     let mut task_statement = connection
         .prepare(
             "SELECT id, title, completed, scheduled_time, overdue_reviewed_at, category_id,
-                    recurrence_id, occurrence_date
-       FROM tasks
-       WHERE plan_id = ?1 AND deleted_at IS NULL
-       ORDER BY sort_order, created_at, id",
+                    recurrence_id, occurrence_date, priority
+   FROM tasks
+   WHERE plan_id = ?1 AND deleted_at IS NULL
+   ORDER BY sort_order, created_at, id",
         )
         .map_err(|error| format!("无法读取任务：{error}"))?;
 
@@ -509,6 +551,7 @@ fn load_snapshot(connection: &Connection) -> Result<PlannerSnapshot, String> {
                     category_id: row.get(5)?,
                     recurrence_id: row.get(6)?,
                     occurrence_date: row.get(7)?,
+                    priority: row.get(8)?,
                 })
             })
             .map_err(|error| format!("无法查询任务：{error}"))?
@@ -568,7 +611,7 @@ fn load_snapshot(connection: &Connection) -> Result<PlannerSnapshot, String> {
     let mut recurrence_statement = connection
         .prepare(
             "SELECT id, title, frequency, weekdays_json, starts_on, ends_on,
-                    scheduled_time, category_id, materialized_through, created_at, updated_at
+                    scheduled_time, category_id, priority, materialized_through, created_at, updated_at
              FROM recurrence_rules
              ORDER BY created_at, id",
         )
@@ -586,9 +629,10 @@ fn load_snapshot(connection: &Connection) -> Result<PlannerSnapshot, String> {
                 ends_on: row.get(5)?,
                 time: row.get(6)?,
                 category_id: row.get(7)?,
-                materialized_through: row.get(8)?,
-                created_at: row.get(9)?,
-                updated_at: row.get(10)?,
+                priority: row.get(8)?,
+                materialized_through: row.get(9)?,
+                created_at: row.get(10)?,
+                updated_at: row.get(11)?,
             })
         })
         .map_err(|error| format!("无法查询重复规则：{error}"))?
@@ -598,11 +642,11 @@ fn load_snapshot(connection: &Connection) -> Result<PlannerSnapshot, String> {
 
     let mut inbox_statement = connection
         .prepare(
-            "SELECT id, title, created_at, updated_at, category_id
+            "SELECT id, title, created_at, updated_at, category_id, priority, note, target_date
              FROM inbox_tasks
              ORDER BY sort_order, created_at, id",
         )
-        .map_err(|error| format!("无法读取待安排任务：{error}"))?;
+        .map_err(|error| format!("无法读取待办任务：{error}"))?;
     snapshot.inbox_tasks = inbox_statement
         .query_map([], |row| {
             Ok(InboxTaskPayload {
@@ -611,11 +655,14 @@ fn load_snapshot(connection: &Connection) -> Result<PlannerSnapshot, String> {
                 created_at: row.get(2)?,
                 updated_at: row.get(3)?,
                 category_id: row.get(4)?,
+                priority: row.get(5)?,
+                note: row.get(6)?,
+                target_date: row.get(7)?,
             })
         })
-        .map_err(|error| format!("无法查询待安排任务：{error}"))?
+        .map_err(|error| format!("无法查询待办任务：{error}"))?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("无法解析待安排任务：{error}"))?;
+        .map_err(|error| format!("无法解析待办任务：{error}"))?;
     drop(inbox_statement);
 
     let mut deleted_statement = connection
@@ -688,6 +735,11 @@ fn validate_task(task: &TaskPayload) -> Result<(), String> {
     if task.title.trim().is_empty() {
         return Err("空任务不能写入数据库".into());
     }
+    if let Some(priority) = &task.priority {
+        if !matches!(priority.as_str(), "high" | "medium" | "low") {
+            return Err(format!("任务“{}”的优先级无效", task.title));
+        }
+    }
     if let Some(time) = &task.time {
         let bytes = time.as_bytes();
         let is_valid = bytes.len() == 5
@@ -753,15 +805,38 @@ fn validate_recurrence_rule(rule: &RecurrenceRulePayload) -> Result<(), String> 
     {
         return Err(format!("重复规则“{}”缺少有效星期", rule.title));
     }
+    if let Some(priority) = &rule.priority {
+        if !matches!(priority.as_str(), "high" | "medium" | "low") {
+            return Err(format!("重复规则“{}”的优先级无效", rule.title));
+        }
+    }
     Ok(())
 }
 
 fn validate_inbox_task(task: &InboxTaskPayload) -> Result<(), String> {
     if task.id.trim().is_empty() || task.title.trim().is_empty() {
-        return Err("待安排任务缺少标识或标题".into());
+        return Err("待办缺少标识或标题".into());
     }
     if task.created_at.trim().is_empty() || task.updated_at.trim().is_empty() {
-        return Err(format!("待安排任务“{}”缺少记录时间", task.title));
+        return Err(format!("待办“{}”缺少记录时间", task.title));
+    }
+    if let Some(priority) = &task.priority {
+        if !matches!(priority.as_str(), "high" | "medium" | "low") {
+            return Err(format!("待办“{}”的优先级无效", task.title));
+        }
+    }
+    if let Some(target_date) = &task.target_date {
+        let bytes = target_date.as_bytes();
+        let is_valid = bytes.len() == 10
+            && bytes[4] == b'-'
+            && bytes[7] == b'-'
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit());
+        if !is_valid {
+            return Err(format!("待办“{}”的预定日期格式无效", task.title));
+        }
     }
     Ok(())
 }
@@ -794,9 +869,9 @@ fn insert_plan(
             .execute(
                 "INSERT INTO tasks(
                    id, plan_id, title, completed, sort_order, scheduled_time,
-                   overdue_reviewed_at, category_id, recurrence_id, occurrence_date, completed_at
+                   overdue_reviewed_at, category_id, recurrence_id, occurrence_date, priority, completed_at
                  )
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
            CASE WHEN ?4 = 1 THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END
          )",
                 params![
@@ -809,7 +884,8 @@ fn insert_plan(
                     task.overdue_reviewed_at,
                     task.category_id,
                     task.recurrence_id,
-                    task.occurrence_date
+                    task.occurrence_date,
+                    task.priority
                 ],
             )
             .map_err(|error| format!("无法保存任务“{}”：{error}", task.title))?;
@@ -827,7 +903,7 @@ fn write_snapshot(transaction: &Transaction<'_>, snapshot: &PlannerSnapshot) -> 
         .map_err(|error| format!("无法更新计划：{error}"))?;
     transaction
         .execute("DELETE FROM inbox_tasks", [])
-        .map_err(|error| format!("无法更新待安排任务：{error}"))?;
+        .map_err(|error| format!("无法更新待办任务：{error}"))?;
     transaction
         .execute("DELETE FROM recurrence_rules", [])
         .map_err(|error| format!("无法更新重复规则：{error}"))?;
@@ -859,8 +935,8 @@ fn write_snapshot(transaction: &Transaction<'_>, snapshot: &PlannerSnapshot) -> 
             .execute(
                 "INSERT INTO recurrence_rules(
                    id, title, frequency, weekdays_json, starts_on, ends_on,
-                   scheduled_time, category_id, materialized_through, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                   scheduled_time, category_id, priority, materialized_through, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     rule.id,
                     rule.title.trim(),
@@ -870,6 +946,7 @@ fn write_snapshot(transaction: &Transaction<'_>, snapshot: &PlannerSnapshot) -> 
                     rule.ends_on,
                     rule.time,
                     rule.category_id,
+                    rule.priority,
                     rule.materialized_through,
                     rule.created_at,
                     rule.updated_at,
@@ -883,18 +960,21 @@ fn write_snapshot(transaction: &Transaction<'_>, snapshot: &PlannerSnapshot) -> 
         transaction
             .execute(
                 "INSERT INTO inbox_tasks(
-                   id, title, category_id, sort_order, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                   id, title, category_id, priority, note, target_date, sort_order, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     task.id,
                     task.title.trim(),
                     task.category_id,
+                    task.priority,
+                    task.note,
+                    task.target_date,
                     sort_order as i64,
                     task.created_at,
                     task.updated_at,
                 ],
             )
-            .map_err(|error| format!("无法保存待安排任务“{}”：{error}", task.title))?;
+            .map_err(|error| format!("无法保存待办任务“{}”：{error}", task.title))?;
     }
 
     transaction
@@ -1183,6 +1263,7 @@ fn append_day_task(
         category_id: None,
         recurrence_id: None,
         occurrence_date: None,
+        priority: None,
     })
 }
 
@@ -1223,6 +1304,9 @@ pub fn quick_capture_add_task(
             created_at: now.clone(),
             updated_at: now,
             category_id: None,
+            priority: None,
+            note: None,
+            target_date: None,
         };
         let sort_order: i64 = connection
             .query_row(
@@ -1230,7 +1314,7 @@ pub fn quick_capture_add_task(
                 [],
                 |row| row.get(0),
             )
-            .map_err(|error| format!("无法读取待安排任务顺序：{error}"))?;
+            .map_err(|error| format!("无法读取待办任务顺序：{error}"))?;
         connection
             .execute(
                 "INSERT INTO inbox_tasks(id, title, sort_order, created_at, updated_at)
@@ -1243,7 +1327,7 @@ pub fn quick_capture_add_task(
                     task.updated_at,
                 ],
             )
-            .map_err(|error| format!("无法保存待安排任务：{error}"))?;
+            .map_err(|error| format!("无法保存待办任务：{error}"))?;
         return Ok(QuickCaptureResult {
             destination,
             daily_task: None,
@@ -1287,6 +1371,7 @@ mod tests {
                     category_id: Some("fitness".into()),
                     recurrence_id: Some("recurrence-1".into()),
                     occurrence_date: Some("2026-07-20".into()),
+                    priority: Some("high".into()),
                 }],
             )]),
             daily_notes: BTreeMap::from([("2026-07-20".into(), "保持简单。".into())]),
@@ -1319,6 +1404,7 @@ mod tests {
                                 category_id: None,
                                 recurrence_id: None,
                                 occurrence_date: None,
+                                priority: None,
                             }],
                         },
                     ),
@@ -1343,6 +1429,7 @@ mod tests {
                 ends_on: None,
                 time: Some("09:30".into()),
                 category_id: Some("fitness".into()),
+                priority: Some("medium".into()),
                 materialized_through: "2027-07-20".into(),
                 created_at: "2026-07-20T08:00:00.000Z".into(),
                 updated_at: "2026-07-20T08:00:00.000Z".into(),
@@ -1353,6 +1440,9 @@ mod tests {
                 created_at: "2026-07-20T08:00:00.000Z".into(),
                 updated_at: "2026-07-20T08:00:00.000Z".into(),
                 category_id: None,
+                priority: Some("low".into()),
+                note: Some("三甲医院，需要空腹".into()),
+                target_date: Some("2026-08-01".into()),
             }],
             deleted_records: vec![DeletedRecordPayload {
                 id: "deleted:daily-task:old".into(),
@@ -1405,7 +1495,7 @@ mod tests {
     #[test]
     fn schema_migration_creates_categories_and_task_reference() {
         let connection = test_connection();
-        assert_eq!(schema_version(&connection).expect("schema version"), 6);
+        assert_eq!(schema_version(&connection).expect("schema version"), 8);
         let categories_table: String = connection
             .query_row(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'categories'",
@@ -1430,6 +1520,14 @@ mod tests {
             )
             .expect("recurrence column");
         assert_eq!(recurrence_column, "recurrence_id");
+        let priority_column: String = connection
+            .query_row(
+                "SELECT name FROM pragma_table_info('tasks') WHERE name = 'priority'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("priority column");
+        assert_eq!(priority_column, "priority");
     }
 
     #[test]
@@ -1485,9 +1583,9 @@ mod tests {
             )
             .expect("create version 4 schema");
 
-        migrate_schema(&mut connection).expect("upgrade to version 6");
+        migrate_schema(&mut connection).expect("upgrade to version 8");
 
-        assert_eq!(schema_version(&connection).expect("schema version"), 6);
+        assert_eq!(schema_version(&connection).expect("schema version"), 8);
         let title: String = connection
             .query_row("SELECT title FROM tasks WHERE id = 'existing'", [], |row| {
                 row.get(0)
@@ -1559,9 +1657,9 @@ mod tests {
             )
             .expect("create version 5 schema");
 
-        migrate_schema(&mut connection).expect("upgrade to version 6");
+        migrate_schema(&mut connection).expect("upgrade to version 8");
 
-        assert_eq!(schema_version(&connection).expect("schema version"), 6);
+        assert_eq!(schema_version(&connection).expect("schema version"), 8);
 
         // new stage-one tables exist
         let table_count: i64 = connection
@@ -1609,6 +1707,204 @@ mod tests {
     }
 
     #[test]
+    fn schema_seven_adds_priority_columns_without_losing_data() {
+        let mut connection = Connection::open_in_memory().expect("open version 6 database");
+        configure_connection(&connection).expect("configure version 6 database");
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                   version INTEGER PRIMARY KEY,
+                   applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                 );
+                 INSERT INTO schema_migrations(version) VALUES (1), (2), (3), (4), (5), (6);
+                 CREATE TABLE plans (
+                   id TEXT PRIMARY KEY,
+                   period_type TEXT NOT NULL,
+                   period_key TEXT NOT NULL,
+                   note TEXT NOT NULL DEFAULT ''
+                 );
+                 CREATE TABLE categories (
+                   id TEXT PRIMARY KEY,
+                   name TEXT NOT NULL COLLATE NOCASE UNIQUE
+                     CHECK (length(trim(name)) BETWEEN 1 AND 20),
+                   sort_order INTEGER NOT NULL DEFAULT 0,
+                   created_at TEXT NOT NULL
+                 );
+                 CREATE TABLE recurrence_rules (
+                   id TEXT PRIMARY KEY,
+                   title TEXT NOT NULL,
+                   frequency TEXT NOT NULL,
+                   weekdays_json TEXT NOT NULL DEFAULT '[]',
+                   starts_on TEXT NOT NULL,
+                   ends_on TEXT,
+                   scheduled_time TEXT,
+                   category_id TEXT REFERENCES categories(id) ON DELETE RESTRICT,
+                   materialized_through TEXT NOT NULL,
+                   created_at TEXT NOT NULL,
+                   updated_at TEXT NOT NULL
+                 );
+                 CREATE TABLE tasks (
+                   id TEXT PRIMARY KEY,
+                   plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+                   title TEXT NOT NULL,
+                   completed INTEGER NOT NULL DEFAULT 0,
+                   sort_order INTEGER NOT NULL DEFAULT 0,
+                   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                   completed_at TEXT,
+                   deleted_at TEXT,
+                   scheduled_time TEXT,
+                   overdue_reviewed_at TEXT,
+                   category_id TEXT REFERENCES categories(id) ON DELETE RESTRICT,
+                   recurrence_id TEXT REFERENCES recurrence_rules(id) ON DELETE SET NULL,
+                   occurrence_date TEXT
+                 );
+                 CREATE TABLE inbox_tasks (
+                   id TEXT PRIMARY KEY,
+                   title TEXT NOT NULL,
+                   category_id TEXT REFERENCES categories(id) ON DELETE RESTRICT,
+                   sort_order INTEGER NOT NULL DEFAULT 0,
+                   created_at TEXT NOT NULL,
+                   updated_at TEXT NOT NULL
+                 );
+                 INSERT INTO plans(id, period_type, period_key, note)
+                   VALUES ('plan:day:2026-07-26', 'day', '2026-07-26', '');
+                 INSERT INTO tasks(id, plan_id, title, completed, sort_order, scheduled_time)
+                   VALUES ('existing', 'plan:day:2026-07-26', '原有任务', 0, 0, '09:30');
+                 INSERT INTO recurrence_rules(
+                     id, title, frequency, starts_on, materialized_through, created_at, updated_at
+                   )
+                   VALUES (
+                     'rule-1', '原有规则', 'daily', '2026-07-26', '2026-07-25',
+                     '2026-07-20T08:00:00.000Z', '2026-07-20T08:00:00.000Z'
+                   );
+                 INSERT INTO inbox_tasks(id, title, sort_order, created_at, updated_at)
+                   VALUES ('inbox-1', '原有待办', 0, '2026-07-20T08:00:00.000Z', '2026-07-20T08:00:00.000Z');",
+            )
+            .expect("create version 6 schema");
+
+        migrate_schema(&mut connection).expect("upgrade to version 8");
+
+        assert_eq!(schema_version(&connection).expect("schema version"), 8);
+
+        let priority_column_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM (
+                   SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'priority'
+                   UNION ALL
+                   SELECT 1 FROM pragma_table_info('inbox_tasks') WHERE name = 'priority'
+                   UNION ALL
+                   SELECT 1 FROM pragma_table_info('recurrence_rules') WHERE name = 'priority'
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count priority columns");
+        assert_eq!(priority_column_count, 3);
+
+        let (title, scheduled_time): (String, String) = connection
+            .query_row(
+                "SELECT title, scheduled_time FROM tasks WHERE id = 'existing'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("existing task");
+        assert_eq!(title, "原有任务");
+        assert_eq!(scheduled_time, "09:30");
+
+        let existing_priority: Option<String> = connection
+            .query_row(
+                "SELECT priority FROM tasks WHERE id = 'existing'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("existing task priority");
+        assert_eq!(existing_priority, None);
+
+        let rule_title: String = connection
+            .query_row(
+                "SELECT title FROM recurrence_rules WHERE id = 'rule-1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("existing rule");
+        assert_eq!(rule_title, "原有规则");
+
+        let inbox_title: String = connection
+            .query_row(
+                "SELECT title FROM inbox_tasks WHERE id = 'inbox-1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("existing inbox task");
+        assert_eq!(inbox_title, "原有待办");
+    }
+
+    #[test]
+    fn schema_eight_adds_backlog_columns_without_losing_data() {
+        let mut connection = Connection::open_in_memory().expect("open version 7 database");
+        configure_connection(&connection).expect("configure version 7 database");
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                   version INTEGER PRIMARY KEY,
+                   applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                 );
+                 INSERT INTO schema_migrations(version) VALUES (1), (2), (3), (4), (5), (6), (7);
+                 CREATE TABLE categories (
+                   id TEXT PRIMARY KEY,
+                   name TEXT NOT NULL COLLATE NOCASE UNIQUE
+                     CHECK (length(trim(name)) BETWEEN 1 AND 20),
+                   sort_order INTEGER NOT NULL DEFAULT 0,
+                   created_at TEXT NOT NULL
+                 );
+                 CREATE TABLE inbox_tasks (
+                   id TEXT PRIMARY KEY,
+                   title TEXT NOT NULL,
+                   category_id TEXT REFERENCES categories(id) ON DELETE RESTRICT,
+                   priority TEXT
+                     CHECK (priority IS NULL OR priority IN ('high', 'medium', 'low')),
+                   sort_order INTEGER NOT NULL DEFAULT 0,
+                   created_at TEXT NOT NULL,
+                   updated_at TEXT NOT NULL
+                 );
+                 INSERT INTO inbox_tasks(id, title, priority, sort_order, created_at, updated_at)
+                   VALUES (
+                     'inbox-1', '换雪胎', 'medium', 0,
+                     '2026-07-20T08:00:00.000Z', '2026-07-20T08:00:00.000Z'
+                   );",
+            )
+            .expect("create version 7 schema");
+
+        migrate_schema(&mut connection).expect("upgrade to version 8");
+
+        assert_eq!(schema_version(&connection).expect("schema version"), 8);
+
+        let backlog_column_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('inbox_tasks')
+                 WHERE name IN ('note', 'target_date')",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count backlog columns");
+        assert_eq!(backlog_column_count, 2);
+
+        let (title, priority, note, target_date): (String, String, Option<String>, Option<String>) =
+            connection
+                .query_row(
+                    "SELECT title, priority, note, target_date FROM inbox_tasks WHERE id = 'inbox-1'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .expect("existing backlog task");
+        assert_eq!(title, "换雪胎");
+        assert_eq!(priority, "medium");
+        assert_eq!(note, None);
+        assert_eq!(target_date, None);
+    }
+
+    #[test]
     fn snapshot_rejects_recurrence_rule_with_unknown_category() {
         let mut connection = test_connection();
         let mut snapshot = sample_snapshot();
@@ -1653,11 +1949,15 @@ mod tests {
         assert_eq!(rule.starts_on, "2026-07-20");
         assert_eq!(rule.time.as_deref(), Some("09:30"));
         assert_eq!(rule.category_id.as_deref(), Some("fitness"));
+        assert_eq!(rule.priority.as_deref(), Some("medium"));
         assert_eq!(rule.materialized_through, "2027-07-20");
 
         assert_eq!(loaded.inbox_tasks.len(), 1);
         assert_eq!(loaded.inbox_tasks[0].id, "inbox-1");
         assert_eq!(loaded.inbox_tasks[0].title, "安排体检");
+        assert_eq!(loaded.inbox_tasks[0].priority.as_deref(), Some("low"));
+        assert_eq!(loaded.inbox_tasks[0].note.as_deref(), Some("三甲医院，需要空腹"));
+        assert_eq!(loaded.inbox_tasks[0].target_date.as_deref(), Some("2026-08-01"));
 
         assert_eq!(loaded.deleted_records.len(), 1);
         let record = &loaded.deleted_records[0];

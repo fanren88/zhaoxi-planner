@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { IconCheck, IconChevronLeft, IconChevronRight, IconCircle } from "@tabler/icons-react";
-import { WEEKDAYS, toKey } from "../data/dates.js";
+import { WEEKDAYS, formatTargetDateLabel, toKey } from "../data/dates.js";
+import { sortInboxTasks } from "../data/inboxTasks.js";
 import { buildPeriodDefinition, shiftPeriodDate, startOfWeek } from "../data/periods.js";
 import { SaveStatus } from "../components/SaveStatus.jsx";
 
@@ -22,7 +23,10 @@ export function ReviewView({
   tasksByDate,
   plans,
   weekReviews,
+  inboxTasks = [],
+  todayKey,
   onUpdateReview,
+  onMoveInboxToWeekPlan,
   saveStatus,
   saveError,
   onRetrySave,
@@ -30,6 +34,11 @@ export function ReviewView({
   const [anchor, setAnchor] = useState(() => new Date());
   const definition = buildPeriodDefinition("week", anchor);
   const periodKey = definition.periodKey;
+  const nextWeekKey = buildPeriodDefinition("week", shiftPeriodDate("week", anchor, 1)).periodKey;
+  const sortedInboxTasks = useMemo(
+    () => sortInboxTasks(inboxTasks, todayKey),
+    [inboxTasks, todayKey],
+  );
 
   const weekTasks = useMemo(() => {
     const start = startOfWeek(anchor);
@@ -130,6 +139,32 @@ export function ReviewView({
           </>
         ) : null}
       </ReviewSection>
+
+      {sortedInboxTasks.length ? (
+        <ReviewSection title="从待办捞进下周" empty="">
+          <p className="review-backlog-hint">
+            挑几件下周想做的事，它们会进入下周的周计划，并从待办中移走。
+          </p>
+          {sortedInboxTasks.map((task) => (
+            <div className="review-backlog-row" key={task.id}>
+              <IconCircle size={16} stroke={1.5} aria-hidden="true" />
+              <span>{task.title}</span>
+              {task.targetDate ? (
+                <small className={task.targetDate <= todayKey ? "is-due" : ""}>
+                  {formatTargetDateLabel(task.targetDate, todayKey)}
+                </small>
+              ) : null}
+              <button
+                onClick={() => onMoveInboxToWeekPlan(task.id, nextWeekKey)}
+                title={`放进 ${nextWeekKey} 的周计划`}
+                type="button"
+              >
+                安排到下周
+              </button>
+            </div>
+          ))}
+        </ReviewSection>
+      ) : null}
 
       <div className="review-section review-summary">
         <label className="review-section__title" htmlFor={`review-${periodKey}`}>本周总结</label>

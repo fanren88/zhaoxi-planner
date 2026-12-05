@@ -93,3 +93,37 @@ test("search lists incomplete entries first and respects the limit", () => {
     searchPlanner(index, "task").slice(0, 1),
   );
 });
+
+test("indexes inbox tasks with their notes as a separate group", () => {
+  const planner = samplePlanner();
+  planner.inboxTasks = [
+    { id: "inbox-1", title: "jina模型显存问题", note: "长文本会 OOM，考虑量化" },
+    { id: "inbox-2", title: "换个硬盘", note: "   " },
+    { id: "inbox-3", title: "", note: "无标题不索引" },
+  ];
+  const index = buildPlannerSearchIndex(planner);
+  const inboxEntries = index.entries.filter((entry) => entry.source.kind === "inbox");
+  assert.equal(inboxEntries.length, 2);
+  assert.equal(inboxEntries[0].resultId, "inbox:inbox-1");
+  assert.equal(inboxEntries[1].noteLower, undefined);
+
+  const byTitle = searchPlanner(index, "显存");
+  assert.equal(byTitle.length, 1);
+  assert.equal(byTitle[0].source.label, "待办");
+  const byNote = searchPlanner(index, "量化");
+  assert.equal(byNote.length, 1);
+  assert.equal(byNote[0].taskId, "inbox-1");
+  assert.equal(byNote[0].title, "jina模型显存问题");
+});
+
+test("searches goal notes as well as goal titles", () => {
+  const planner = samplePlanner();
+  planner.goals = [
+    { id: "g-1", title: "学会正则表达式", note: "先看 fluent 正则指南", status: "active" },
+  ];
+  const index = buildPlannerSearchIndex(planner);
+  const results = searchPlanner(index, "fluent");
+  assert.equal(results.length, 1);
+  assert.equal(results[0].goalId, "g-1");
+  assert.equal(results[0].title, "学会正则表达式");
+});

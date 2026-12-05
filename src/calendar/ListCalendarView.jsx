@@ -14,6 +14,7 @@ export function ListCalendarView({
   onEditTask,
   onFilterChange,
   onMoveTask,
+  onPriorityChangeTask,
   onRecurrenceChange,
   onRescheduleTask,
   onSelectDate,
@@ -85,10 +86,12 @@ export function ListCalendarView({
                   onDelete={() => onDeleteTask(dateKey, task.id)}
                   onEdit={(title) => onEditTask(dateKey, task.id, title)}
                   onMove={(sourceId, targetId) => onMoveTask(dateKey, sourceId, targetId)}
+                  onPriorityChange={(priority) => onPriorityChangeTask(dateKey, task.id, priority)}
                   onRecurrenceChange={(updates) => onRecurrenceChange(dateKey, task.id, updates)}
                   onReschedule={(targetDateKey) => onRescheduleTask(dateKey, task.id, targetDateKey)}
                   onTimeChange={(time) => onTimeChangeTask(dateKey, task.id, time)}
                   onToggle={() => onToggleTask(dateKey, task.id)}
+                  priority={task.priority}
                   recurrence={task.recurrenceId
                     ? recurrenceLabel(recurrenceRuleMap.get(task.recurrenceId))
                     : undefined}

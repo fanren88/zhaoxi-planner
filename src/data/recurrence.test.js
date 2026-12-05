@@ -5,6 +5,7 @@ import {
   getOccurrenceDates,
   materializeRecurrences,
   recurringTaskId,
+  splitRecurringSeries,
 } from "./recurrence.js";
 
 function rule(overrides = {}) {
@@ -119,5 +120,53 @@ test("materialization flags a rule dropped by an active deletion", () => {
   );
   assert.equal(deleted.changedRules, true);
   assert.equal(deleted.recurrenceRules.length, 0);
+});
+
+test("normalizeRecurrenceRule keeps valid priorities and drops invalid ones", () => {
+  assert.equal(rule({ priority: "low" }).priority, "low");
+  assert.equal("priority" in rule({ priority: "urgent" }), false);
+  assert.equal("priority" in rule(), false);
+});
+
+test("materialized occurrences inherit the rule priority", () => {
+  const recurringRule = rule({ priority: "high" });
+  const first = materializeRecurrences({}, [recurringRule], "2028-02-29");
+  const occurrences = Object.values(first.tasksByDate).flat();
+  assert.equal(occurrences.length, 2);
+  assert.ok(occurrences.every((task) => task.priority === "high"));
+
+  const plain = materializeRecurrences({}, [rule()], "2028-02-29");
+  assert.ok(
+    Object.values(plain.tasksByDate).flat().every((task) => !("priority" in task)),
+  );
+});
+
+test("splitting a series applies a priority update to the future rule", () => {
+  const recurringRule = rule({ frequency: "daily" });
+  const materialized = materializeRecurrences({}, [recurringRule], "2028-03-02");
+  const task = materialized.tasksByDate["2028-03-01"].find(
+    (item) => item.recurrenceId === "rule-1",
+  );
+
+  const split = splitRecurringSeries({
+    dateKey: "2028-03-01",
+    task,
+    updates: { priority: "high" },
+    recurrenceRules: materialized.recurrenceRules,
+    tasksByDate: materialized.tasksByDate,
+    newRuleId: "rule-2",
+  });
+
+  const newRule = split.recurrenceRules.find((entry) => entry.id === "rule-2");
+  assert.equal(newRule.priority, "high");
+  assert.ok(
+    split.tasksByDate["2028-03-01"]
+      .filter((item) => item.recurrenceId === "rule-2")
+      .every((item) => item.priority === "high"),
+  );
+  const keptOccurrence = split.tasksByDate["2028-02-28"].find(
+    (item) => item.recurrenceId === "rule-1",
+  );
+  assert.equal("priority" in keptOccurrence, false);
 });
 

@@ -48,7 +48,7 @@ function sampleSnapshot() {
     inboxTasks: [],
     deletedRecords: [],
     weekReviews: {},
-    settings: { showCompletedTasks: true, theme: "auto" },
+    settings: { accent: "blue", showCompletedTasks: true, showLunarLabels: true, skin: "default", theme: "auto" },
   };
 }
 
@@ -114,6 +114,90 @@ test("rejects dangling category references in version 2 backups", () => {
   const backup = createPlannerBackup(sampleSnapshot());
   backup.data.dailyTasks["2026-07-26"][0].categoryId = "missing";
   assert.throws(() => parsePlannerBackup(JSON.stringify(backup)), /不完整或已经损坏/);
+});
+
+test("version 3 backups round-trip priorities across tasks, rules, and inbox", () => {
+  const snapshot = sampleSnapshot();
+  snapshot.dailyTasks["2026-07-26"][0].priority = "high";
+  snapshot.periodPlans.week["2026-W30"].tasks[0].priority = "medium";
+  snapshot.recurrenceRules = [{
+    id: "rule-1",
+    title: "整理计划",
+    frequency: "daily",
+    weekdays: [],
+    startsOn: "2026-07-26",
+    materializedThrough: "2026-07-26",
+    priority: "low",
+  }];
+  snapshot.inboxTasks = [{
+    id: "inbox-1",
+    title: "安排体检",
+    createdAt: "2026-07-26T08:00:00.000Z",
+    updatedAt: "2026-07-26T08:00:00.000Z",
+    priority: "high",
+  }];
+
+  const parsed = parsePlannerBackup(serializePlannerBackup(snapshot), snapshot);
+
+  assert.equal(parsed.snapshot.dailyTasks["2026-07-26"][0].priority, "high");
+  assert.equal(parsed.snapshot.periodPlans.week["2026-W30"].tasks[0].priority, "medium");
+  assert.equal(parsed.snapshot.recurrenceRules[0].priority, "low");
+  assert.equal(parsed.snapshot.inboxTasks[0].priority, "high");
+});
+
+test("backups reject invalid priority values", () => {
+  const backup = createPlannerBackup(sampleSnapshot());
+  backup.data.dailyTasks["2026-07-26"][0].priority = "urgent";
+  assert.throws(() => parsePlannerBackup(JSON.stringify(backup)), /不完整或已经损坏/);
+
+  const inboxBackup = createPlannerBackup(sampleSnapshot());
+  inboxBackup.data.inboxTasks = [{
+    id: "inbox-1",
+    title: "安排体检",
+    createdAt: "2026-07-26T08:00:00.000Z",
+    updatedAt: "2026-07-26T08:00:00.000Z",
+    priority: "none",
+  }];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(inboxBackup)), /不完整或已经损坏/);
+});
+
+test("version 3 backups round-trip backlog notes and target dates", () => {
+  const snapshot = sampleSnapshot();
+  snapshot.inboxTasks = [{
+    id: "inbox-1",
+    title: "换雪胎",
+    createdAt: "2026-07-26T08:00:00.000Z",
+    updatedAt: "2026-07-26T08:00:00.000Z",
+    priority: "high",
+    note: "入冬前完成，先查胎压",
+    targetDate: "2026-11-15",
+  }];
+
+  const parsed = parsePlannerBackup(serializePlannerBackup(snapshot), snapshot);
+  assert.equal(parsed.snapshot.inboxTasks[0].note, "入冬前完成，先查胎压");
+  assert.equal(parsed.snapshot.inboxTasks[0].targetDate, "2026-11-15");
+});
+
+test("backups reject invalid backlog fields", () => {
+  const badDate = createPlannerBackup(sampleSnapshot());
+  badDate.data.inboxTasks = [{
+    id: "inbox-1",
+    title: "换雪胎",
+    createdAt: "2026-07-26T08:00:00.000Z",
+    updatedAt: "2026-07-26T08:00:00.000Z",
+    targetDate: "2026-11-5",
+  }];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(badDate)), /不完整或已经损坏/);
+
+  const badNote = createPlannerBackup(sampleSnapshot());
+  badNote.data.inboxTasks = [{
+    id: "inbox-1",
+    title: "换雪胎",
+    createdAt: "2026-07-26T08:00:00.000Z",
+    updatedAt: "2026-07-26T08:00:00.000Z",
+    note: 42,
+  }];
+  assert.throws(() => parsePlannerBackup(JSON.stringify(badNote)), /不完整或已经损坏/);
 });
 
 test("builds a readable file name and summary", () => {

@@ -1,3 +1,5 @@
+import { prioritySortRank } from "./priority.js";
+
 const TASK_TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 export const TASK_TIME_OPTIONS = Array.from({ length: 48 }, (_, index) => {
@@ -46,14 +48,17 @@ export function sortTasksByTime(tasks = []) {
       index,
       task,
       time: normalizeTaskTime(task?.time),
+      priority: prioritySortRank(task?.priority),
     }))
     .sort((first, second) => {
       if (first.time && second.time) {
-        return first.time.localeCompare(second.time) || first.index - second.index;
+        return first.time.localeCompare(second.time)
+          || first.priority - second.priority
+          || first.index - second.index;
       }
       if (first.time) return -1;
       if (second.time) return 1;
-      return first.index - second.index;
+      return first.priority - second.priority || first.index - second.index;
     })
     .map(({ task }) => task);
 }

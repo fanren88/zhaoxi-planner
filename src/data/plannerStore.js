@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { normalizeCategories } from "./categories.js";
 import { applyActiveDeletions, purgeExpiredDeletedRecords } from "./deletedRecords.js";
 import { normalizeLongTermGoals } from "./goals.js";
+import { normalizeInboxTargetDate } from "./inboxTasks.js";
+import { normalizePriority } from "./priority.js";
 import { normalizeRecurrenceRule } from "./recurrence.js";
 
 const LEGACY_KEYS = {
@@ -17,8 +19,10 @@ const LEGACY_KEYS = {
   settings: "zhaoxi.settings.v1",
 };
 const PERIOD_TYPES = ["week", "month", "year"];
-export const DEFAULT_SETTINGS = { showCompletedTasks: true, theme: "auto" };
+export const DEFAULT_SETTINGS = { accent: "blue", showCompletedTasks: true, showLunarLabels: true, skin: "default", theme: "auto" };
 export const THEME_CHOICES = ["auto", "light", "dark"];
+export const ACCENT_CHOICES = ["blue", "indigo", "purple", "pink", "orange", "green"];
+export const SKIN_CHOICES = ["default", "graphite", "pine"];
 
 export function isTauriRuntime() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -74,8 +78,13 @@ export function normalizePeriodPlans(periodPlans = {}, fallbackPeriodPlans = {})
 function normalizeSettings(settings) {
   const merged = { ...DEFAULT_SETTINGS, ...settings };
   if (!THEME_CHOICES.includes(merged.theme)) merged.theme = DEFAULT_SETTINGS.theme;
+  if (!ACCENT_CHOICES.includes(merged.accent)) merged.accent = DEFAULT_SETTINGS.accent;
+  if (!SKIN_CHOICES.includes(merged.skin)) merged.skin = DEFAULT_SETTINGS.skin;
   if (typeof merged.showCompletedTasks !== "boolean") {
     merged.showCompletedTasks = DEFAULT_SETTINGS.showCompletedTasks;
+  }
+  if (typeof merged.showLunarLabels !== "boolean") {
+    merged.showLunarLabels = DEFAULT_SETTINGS.showLunarLabels;
   }
   return merged;
 }
@@ -87,10 +96,17 @@ export function normalizePlannerSnapshot(snapshot, fallbackSnapshot = {}) {
     Object.entries(snapshot?.dailyTasks || {}).map(([dateKey, tasks]) => [
       dateKey,
       (Array.isArray(tasks) ? tasks : []).map((task) => {
-        if (!task?.categoryId || categoryIds.has(task.categoryId)) return task;
-        const nextTask = { ...task };
-        delete nextTask.categoryId;
-        return nextTask;
+        let nextTask = task;
+        if (task?.categoryId && !categoryIds.has(task.categoryId)) {
+          nextTask = { ...task };
+          delete nextTask.categoryId;
+        }
+        const normalizedPriority = normalizePriority(nextTask?.priority);
+        if (nextTask?.priority === normalizedPriority) return nextTask;
+        const cleanedTask = { ...nextTask };
+        if (normalizedPriority) cleanedTask.priority = normalizedPriority;
+        else delete cleanedTask.priority;
+        return cleanedTask;
       }),
     ]),
   );
@@ -135,6 +151,17 @@ export function normalizePlannerSnapshot(snapshot, fallbackSnapshot = {}) {
       if (normalized.categoryId && !categoryIds.has(normalized.categoryId)) {
         delete normalized.categoryId;
       }
+      const normalizedPriority = normalizePriority(normalized.priority);
+      if (normalizedPriority) normalized.priority = normalizedPriority;
+      else delete normalized.priority;
+      if (typeof normalized.note === "string" && normalized.note.trim()) {
+        normalized.note = normalized.note.trim();
+      } else {
+        delete normalized.note;
+      }
+      const normalizedTargetDate = normalizeInboxTargetDate(normalized.targetDate);
+      if (normalizedTargetDate) normalized.targetDate = normalizedTargetDate;
+      else delete normalized.targetDate;
       return normalized;
     });
   const seenInboxIds = new Set();

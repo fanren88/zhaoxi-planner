@@ -1,3 +1,5 @@
+import { PRIORITY_VALUES } from "./priority.js";
+
 const RECURRENCE_TYPES = new Set(["daily", "weekdays", "weekly", "monthly", "yearly"]);
 
 function parseDateKey(dateKey) {
@@ -83,6 +85,7 @@ export function normalizeRecurrenceRule(rule) {
     ...(typeof rule.categoryId === "string" && rule.categoryId
       ? { categoryId: rule.categoryId }
       : {}),
+    ...(PRIORITY_VALUES.includes(rule.priority) ? { priority: rule.priority } : {}),
     materializedThrough: typeof rule.materializedThrough === "string"
       ? rule.materializedThrough
       : offsetDateKey(rule.startsOn, -1),
@@ -96,6 +99,7 @@ export function createRecurrenceRule({
   endsOn,
   frequency,
   id,
+  priority,
   startsOn,
   time,
   title,
@@ -107,6 +111,7 @@ export function createRecurrenceRule({
     endsOn,
     frequency,
     id,
+    priority,
     materializedThrough: offsetDateKey(startsOn, -1),
     startsOn,
     time,
@@ -184,6 +189,7 @@ export function materializeRecurrences(
           occurrenceDate,
           ...(rule.time ? { time: rule.time } : {}),
           ...(rule.categoryId ? { categoryId: rule.categoryId } : {}),
+          ...(rule.priority ? { priority: rule.priority } : {}),
         },
       ];
       representedOccurrences.add(occurrenceKey);
@@ -254,6 +260,9 @@ export function splitRecurringSeries({
     categoryId: Object.hasOwn(updates, "categoryId")
       ? updates.categoryId
       : oldRule.categoryId,
+    priority: Object.hasOwn(updates, "priority")
+      ? updates.priority
+      : oldRule.priority,
   }, now);
 
   const retainedTasks = Object.fromEntries(

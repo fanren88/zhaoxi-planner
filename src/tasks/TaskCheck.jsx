@@ -8,6 +8,7 @@ import {
   IconCircle,
   IconCircleFilled,
   IconClock,
+  IconFlagFilled,
   IconGripVertical,
   IconRepeat,
   IconTrash,
@@ -17,6 +18,7 @@ import { normalizeTaskTime } from "../data/taskTime.js";
 import { useAnchoredPopover, useDismissiblePopover } from "../hooks/usePopovers.js";
 import { AnchoredTaskTimePopover } from "./AnchoredTaskTimePopover.jsx";
 import { CategoryPicker } from "./CategoryPicker.jsx";
+import { PriorityPicker } from "./PriorityPicker.jsx";
 import { TaskTimePicker } from "./TaskTimePicker.jsx";
 import { RecurrenceRuleEditor } from "./RecurrenceRuleEditor.jsx";
 
@@ -31,6 +33,7 @@ export function TaskCheck({
   onDelete,
   onEdit,
   onCategoryChange,
+  onPriorityChange,
   onCreateCategory,
   onKeep,
   onMove,
@@ -38,6 +41,7 @@ export function TaskCheck({
   onReschedule,
   onTimeChange,
   onToggle,
+  priority,
   recurrence,
   recurrenceRule,
   sourceDateKey,
@@ -59,6 +63,7 @@ export function TaskCheck({
   const timeWrapRef = useRef(null);
   const normalizedTime = normalizeTaskTime(time);
   const selectedCategory = categories.find((category) => category.id === categoryId);
+  const hasPriority = Boolean(priority);
   const reschedulePosition = useAnchoredPopover(
     rescheduleOpen,
     rescheduleButtonRef,
@@ -148,7 +153,7 @@ export function TaskCheck({
       <span className="drag-handle" title={onMove ? "拖动排序" : undefined}>
         {onMove ? <IconGripVertical size={16} stroke={1.5} aria-hidden="true" /> : null}
       </span>
-      <div className={`task-row ${completed ? "is-complete" : ""} ${normalizedTime ? "has-time-control" : ""} ${selectedCategory ? "has-category" : ""} ${recurrence ? "has-recurrence" : ""}`}>
+      <div className={`task-row ${completed ? "is-complete" : ""} ${normalizedTime ? "has-time-control" : ""} ${selectedCategory ? "has-category" : ""} ${hasPriority ? "has-priority" : ""} ${recurrence ? "has-recurrence" : ""}`}>
         <button
           aria-label={`${completed ? "标记为未完成" : "标记为已完成"}：${label}`}
           className="task-toggle-button"
@@ -229,6 +234,17 @@ export function TaskCheck({
             value={categoryId}
           />
         ) : null}
+        {hasPriority && onPriorityChange ? (
+          <PriorityPicker
+            label={label}
+            onChange={onPriorityChange}
+            value={priority}
+          />
+        ) : hasPriority ? (
+          <span className={`task-priority-label priority-${priority}`} title="任务优先级">
+            <IconFlagFilled size={14} stroke={1.65} aria-hidden="true" />
+          </span>
+        ) : null}
         {recurrence && recurrenceRule && onRecurrenceChange ? (
           <RecurrenceRuleEditor
             dateKey={recurrenceRule.occurrenceDate || recurrenceRule.startsOn}
@@ -251,6 +267,13 @@ export function TaskCheck({
             onChange={onCategoryChange}
             onCreate={onCreateCategory}
             value={categoryId}
+          />
+        ) : null}
+        {onPriorityChange && !hasPriority ? (
+          <PriorityPicker
+            label={label}
+            onChange={onPriorityChange}
+            value=""
           />
         ) : null}
         {onReschedule ? (

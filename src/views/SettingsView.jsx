@@ -326,7 +326,7 @@ const DELETED_TYPE_LABELS = {
   "daily-task": "每日任务",
   "period-task": "周期计划",
   "long-term-goal": "长期目标",
-  "inbox-task": "待安排",
+  "inbox-task": "待办",
   "recurrence-series": "重复系列",
 };
 
@@ -483,6 +483,19 @@ export function SettingsView({
     { description: "明亮、清晰的白色界面", icon: IconSun, id: "light", label: "浅色" },
     { description: "适合夜间使用的深色界面", icon: IconMoon, id: "dark", label: "深色" },
   ];
+  const skinOptions = [
+    { description: "经典的苹果风格界面", id: "default", label: "默认", palette: ["#f5f5f7", "#ffffff", "#1c1c1e"] },
+    { description: "冷静的中性灰极简风", id: "graphite", label: "石墨", palette: ["#f3f3f5", "#ffffff", "#0e0e10"] },
+    { description: "自然沉稳的绿调界面", id: "pine", label: "墨绿", palette: ["#f1f4ef", "#fbfdfa", "#0c110d"] },
+  ];
+  const accentOptions = [
+    { id: "blue", label: "蓝色" },
+    { id: "indigo", label: "靛紫" },
+    { id: "purple", label: "紫色" },
+    { id: "pink", label: "粉色" },
+    { id: "orange", label: "橙色" },
+    { id: "green", label: "绿色" },
+  ];
   const shortcutIcons = {
     cancel: IconX,
     confirm: IconCornerDownLeft,
@@ -570,6 +583,23 @@ export function SettingsView({
                 </label>
                 <label className="settings-row" data-clickable>
                   <span className="settings-row__text">
+                    <strong>显示农历</strong>
+                    <small>在月历和周历的日期旁展示农历日、节气与传统节日。</small>
+                  </span>
+                  <span className="settings-row__state">
+                    {settings.showLunarLabels ? "已开启" : "已关闭"}
+                  </span>
+                  <input
+                    checked={settings.showLunarLabels}
+                    onChange={(event) => setSettings((current) => ({
+                      ...current,
+                      showLunarLabels: event.target.checked,
+                    }))}
+                    type="checkbox"
+                  />
+                </label>
+                <label className="settings-row" data-clickable>
+                  <span className="settings-row__text">
                     <strong>任务提醒</strong>
                     <small>
                       未来有具体时间的未完成任务，会在这台 Mac 上准时提醒。
@@ -602,31 +632,87 @@ export function SettingsView({
           ) : null}
 
           {section === "appearance" ? (
-            <div className="settings-theme-options" role="group" aria-label="主题外观">
-              {themeOptions.map((option) => {
-                const ThemeIcon = option.icon;
-                const selected = settings.theme === option.id;
-                return (
-                  <button
-                    aria-pressed={selected}
-                    className={`settings-theme-option${selected ? " is-active" : ""}`}
-                    key={option.id}
-                    onClick={() => setSettings((current) => ({ ...current, theme: option.id }))}
-                    type="button"
-                  >
-                    <span className="settings-theme-option__icon">
-                      <ThemeIcon size={22} stroke={1.6} aria-hidden="true" />
-                    </span>
-                    <span className="settings-theme-option__copy">
-                      <strong>{option.label}</strong>
-                      <small>{option.description}</small>
-                    </span>
-                    <span className="settings-theme-option__check" aria-hidden="true">
-                      {selected ? <IconCheck size={15} stroke={2.3} /> : null}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="settings-appearance-options">
+              <section className="settings-group">
+                <p className="settings-group__label">皮肤</p>
+                <div className="settings-theme-options" role="group" aria-label="皮肤">
+                  {skinOptions.map((option) => {
+                    const selected = settings.skin === option.id;
+                    return (
+                      <button
+                        aria-pressed={selected}
+                        className={`settings-theme-option${selected ? " is-active" : ""}`}
+                        key={option.id}
+                        onClick={() => setSettings((current) => ({ ...current, skin: option.id }))}
+                        type="button"
+                      >
+                        <span className="settings-skin-option__palette" aria-hidden="true">
+                          {option.palette.map((color) => (
+                            <i key={color} style={{ background: color }} />
+                          ))}
+                        </span>
+                        <span className="settings-theme-option__copy">
+                          <strong>{option.label}</strong>
+                          <small>{option.description}</small>
+                        </span>
+                        <span className="settings-theme-option__check" aria-hidden="true">
+                          {selected ? <IconCheck size={15} stroke={2.3} /> : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+              <section className="settings-group">
+                <p className="settings-group__label">明暗</p>
+                <div className="settings-theme-options" role="group" aria-label="主题明暗">
+                  {themeOptions.map((option) => {
+                    const ThemeIcon = option.icon;
+                    const selected = settings.theme === option.id;
+                    return (
+                      <button
+                        aria-pressed={selected}
+                        className={`settings-theme-option${selected ? " is-active" : ""}`}
+                        key={option.id}
+                        onClick={() => setSettings((current) => ({ ...current, theme: option.id }))}
+                        type="button"
+                      >
+                        <span className="settings-theme-option__icon">
+                          <ThemeIcon size={22} stroke={1.6} aria-hidden="true" />
+                        </span>
+                        <span className="settings-theme-option__copy">
+                          <strong>{option.label}</strong>
+                          <small>{option.description}</small>
+                        </span>
+                        <span className="settings-theme-option__check" aria-hidden="true">
+                          {selected ? <IconCheck size={15} stroke={2.3} /> : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+              <section className="settings-group">
+                <p className="settings-group__label">强调色</p>
+                <div className="settings-accent-row" role="group" aria-label="强调色">
+                  {accentOptions.map((option) => {
+                    const selected = settings.accent === option.id;
+                    return (
+                      <button
+                        aria-label={option.label}
+                        aria-pressed={selected}
+                        className={`settings-accent-dot settings-accent-dot--${option.id}${selected ? " is-active" : ""}`}
+                        key={option.id}
+                        onClick={() => setSettings((current) => ({ ...current, accent: option.id }))}
+                        title={option.label}
+                        type="button"
+                      >
+                        {selected ? <IconCheck size={13} stroke={2.6} aria-hidden="true" /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
             </div>
           ) : null}
 

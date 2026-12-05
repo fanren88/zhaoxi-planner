@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-export function useTheme(theme) {
+export function useTheme(theme, accent, skin) {
   useEffect(() => {
     const root = document.documentElement;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -8,6 +8,8 @@ export function useTheme(theme) {
     const apply = () => {
       const resolved = theme === "auto" ? (media.matches ? "dark" : "light") : theme;
       root.dataset.theme = resolved;
+      root.dataset.accent = accent || "blue";
+      root.dataset.skin = skin || "default";
     };
 
     apply();
@@ -16,5 +18,5 @@ export function useTheme(theme) {
       return () => media.removeEventListener("change", apply);
     }
     return undefined;
-  }, [theme]);
+  }, [theme, accent, skin]);
 }

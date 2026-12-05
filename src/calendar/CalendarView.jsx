@@ -9,6 +9,7 @@ import {
   IconPlus,
 } from "@tabler/icons-react";
 import { WEEKDAYS, MONTHS, buildCalendar, buildWeek, formatDay, formatOverdueDateLabel, formatWeekRange, toKey } from "../data/dates.js";
+import { getLunarLabel } from "../data/lunar.js";
 import { getPendingOverdueGroups } from "../data/overdueTasks.js";
 import { recurrenceLabel } from "../data/recurrence.js";
 import { normalizeTaskTime, sortTasksByTime } from "../data/taskTime.js";
@@ -19,7 +20,6 @@ import { OrganizerView } from "./OrganizerView.jsx";
 import { YearCalendarView } from "./YearCalendarView.jsx";
 import { AnchoredTaskTimePopover } from "../tasks/AnchoredTaskTimePopover.jsx";
 import { CategoryPicker } from "../tasks/CategoryPicker.jsx";
-import { InboxTaskRow } from "../tasks/InboxTaskRow.jsx";
 import { RecurrencePicker } from "../tasks/RecurrencePicker.jsx";
 import { TaskCheck } from "../tasks/TaskCheck.jsx";
 
@@ -33,7 +33,6 @@ const CALENDAR_MODES = [
 
 export function CalendarView({
   categories,
-  inboxTasks,
   pendingFocusTaskId,
   recurrenceRules,
   monthDate,
@@ -52,13 +51,10 @@ export function CalendarView({
   onKeepOverdue,
   onMoveTask,
   onMoveAllOverdue,
+  onPriorityChangeTask,
   onRecurrenceChange,
-  onAddInboxTask,
-  onDeleteInboxTask,
-  onEditInboxTask,
-  onScheduleAllInbox,
+  onDeleteSelectedItems,
   onBatchReschedule,
-  onScheduleInboxTask,
   onRescheduleTask,
   onTimeChangeTask,
   onToday,
@@ -67,6 +63,7 @@ export function CalendarView({
   saveError,
   saveStatus,
   showCompletedTasks,
+  showLunarLabels,
   onRetrySave,
 }) {
   const monthCells = useMemo(() => buildCalendar(monthDate), [monthDate]);
@@ -91,7 +88,10 @@ export function CalendarView({
     [tasksByDate, todayKey],
   );
   const overdueCount = overdueGroups.reduce((total, [, tasks]) => total + tasks.length, 0);
-  const organizerCount = overdueCount + inboxTasks.length;
+  const todayTasks = useMemo(
+    () => (visibleTasksByDate.get(todayKey) || []).filter((task) => !task.completed),
+    [visibleTasksByDate, todayKey],
+  );
   const selectedLabel = formatDay(selectedDate);
   const recurrenceLabels = useMemo(
     () => new Map(recurrenceRules.map((rule) => [rule.id, recurrenceLabel(rule)])),
@@ -115,7 +115,6 @@ export function CalendarView({
     weekdays: [],
     endsOn: "",
   });
-  const [inboxDraft, setInboxDraft] = useState("");
   const [timePickerOpen, setTimePickerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerYear, setPickerYear] = useState(monthDate.getFullYear());
@@ -125,7 +124,7 @@ export function CalendarView({
   const [overdueOpen, setOverdueOpen] = useState(false);
   const cells = calendarMode === "week" ? weekCells : monthCells;
   const usesMonthPicker = calendarMode === "month" || calendarMode === "list";
-  const viewAriaLabel = { week: "周历", month: "月历", year: "年历", list: "日历列表", organizer: "待整理视图" }[calendarMode];
+  const viewAriaLabel = { week: "周历", month: "月历", year: "年历", list: "日历列表", organizer: "整理视图" }[calendarMode];
   const previousLabel = { week: "上一周", month: "上个月", year: "上一年", list: "上个月" }[calendarMode];
   const nextLabel = { week: "下一周", month: "下个月", year: "下一年", list: "下个月" }[calendarMode];
 
@@ -323,25 +322,14 @@ export function CalendarView({
                 ) : null}
               </div>
             ) : calendarMode === "organizer" ? (
-              <h1>待整理</h1>
+              <h1>整理</h1>
             ) : calendarMode === "week" ? (
               <h1 className="week-range-title">{formatWeekRange(weekCells)}</h1>
             ) : null}
 
           </div>
           <div className="month-actions">
-            {calendarMode === "organizer" ? (
-              organizerCount ? (
-                <button
-                  className="today-button organizer-schedule-all"
-                  onClick={() => {
-                    onScheduleAllInbox();
-                    onMoveAllOverdue();
-                  }}
-                  type="button"
-                >全部安排到今天</button>
-              ) : null
-            ) : (
+            {calendarMode !== "organizer" ? (
               <>
                 <button className="icon-button" onClick={() => changeVisiblePeriod(-1)} aria-label={previousLabel} type="button">
                   <IconChevronLeft size={19} stroke={1.65} />
@@ -351,7 +339,7 @@ export function CalendarView({
                 </button>
                 <button className="today-button" onClick={returnToToday} type="button">今天</button>
               </>
-            )}
+            ) : null}
             <SaveStatus
               className="save-status"
               error={saveError}
@@ -384,8 +372,8 @@ export function CalendarView({
                 type="button"
               >
                 {mode.label}
-                {mode.key === "organizer" && organizerCount ? (
-                  <span className="mode-count" aria-label={`${organizerCount} 项待整理`}>{organizerCount}</span>
+                {mode.key === "organizer" && overdueCount ? (
+                  <span className="mode-count" aria-label={`${overdueCount} 项待整理`}>{overdueCount}</span>
                 ) : null}
               </button>
             ))}
@@ -403,6 +391,7 @@ export function CalendarView({
                 const isSelected = cell.key === selectedKey;
                 const isToday = cell.key === todayKey;
                 const tasks = visibleTasksByDate.get(cell.key) || [];
+                const lunarLabel = showLunarLabels ? getLunarLabel(cell.date) : null;
                 return (
                   <button
                     className={`day-cell ${cell.inMonth ? "" : "is-outside"} ${isSelected ? "is-selected" : ""}`}
@@ -426,6 +415,9 @@ export function CalendarView({
                   >
                     <span className="day-heading">
                       <span className={`day-number ${isToday ? "is-today" : ""}`}>{cell.date.getDate()}</span>
+                      {lunarLabel ? (
+                        <small className={`day-lunar day-lunar--${lunarLabel.kind}`}>{lunarLabel.text}</small>
+                      ) : null}
                       {calendarMode === "week" && (cellIndex === 0 || cell.date.getDate() === 1) ? (
                         <small>{cell.date.getMonth() + 1}月</small>
                       ) : null}
@@ -471,22 +463,22 @@ export function CalendarView({
         {calendarMode === "organizer" ? (
           <OrganizerView
             categories={categories}
-            inboxTasks={inboxTasks}
             onCategoryChangeTask={onCategoryChangeTask}
             onCreateCategory={onCreateCategory}
-            onDeleteInboxTask={onDeleteInboxTask}
+            onDeleteSelectedItems={onDeleteSelectedItems}
             onDeleteTask={onDeleteTask}
-            onEditInboxTask={onEditInboxTask}
             onEditTask={onEditTask}
             onKeepOverdue={onKeepOverdue}
+            onPriorityChangeTask={onPriorityChangeTask}
             onRecurrenceChange={onRecurrenceChange}
             onRescheduleTask={onRescheduleTask}
-            onScheduleInboxTask={onScheduleInboxTask}
             onBatchReschedule={onBatchReschedule}
+            onTimeChangeTask={onTimeChangeTask}
             onToggleTask={onToggleTask}
             overdueGroups={overdueGroups}
             recurrenceRules={recurrenceRules}
             todayKey={todayKey}
+            todayTasks={todayTasks}
           />
         ) : null}
 
@@ -501,6 +493,7 @@ export function CalendarView({
             onEditTask={onEditTask}
             onFilterChange={setListTaskFilter}
             onMoveTask={onMoveTask}
+            onPriorityChangeTask={onPriorityChangeTask}
             onRecurrenceChange={onRecurrenceChange}
             onRescheduleTask={onRescheduleTask}
             onSelectDate={onSelectDate}
@@ -534,7 +527,7 @@ export function CalendarView({
           </button>
         </header>
 
-        {selectedKey === todayKey && organizerCount ? (
+        {selectedKey === todayKey && overdueCount ? (
           <section className={`overdue-organizer ${overdueOpen ? "is-open" : ""}`}>
             <div className="overdue-heading">
               <button
@@ -544,58 +537,17 @@ export function CalendarView({
                 type="button"
               >
                 <IconCalendarEvent size={17} stroke={1.5} aria-hidden="true" />
-                <span>有 {organizerCount} 项待整理</span>
+                <span>有 {overdueCount} 项过期未完成</span>
                 <IconChevronDown size={16} stroke={1.5} aria-hidden="true" />
               </button>
               <button
                 className="overdue-move-all"
-                onClick={() => {
-                  onScheduleAllInbox();
-                  onMoveAllOverdue();
-                }}
+                onClick={onMoveAllOverdue}
                 type="button"
-              >全部安排到今天</button>
+              >全部移到今天</button>
             </div>
             {overdueOpen ? (
               <div className="overdue-groups">
-                <div className="overdue-group inbox-group">
-                  <div className="overdue-group__heading">
-                    <span className="overdue-date">待安排</span>
-                    <span>{inboxTasks.length} 项</span>
-                  </div>
-                  {inboxTasks.map((task) => (
-                    <InboxTaskRow
-                      categories={categories}
-                      key={task.id}
-                      onDelete={() => onDeleteInboxTask(task.id)}
-                      onEdit={(title) => onEditInboxTask(task.id, title)}
-                      onSchedule={(targetDateKey) => onScheduleInboxTask(task.id, targetDateKey)}
-                      task={task}
-                      todayKey={todayKey}
-                    />
-                  ))}
-                  <form
-                    className="inbox-inline-add"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const title = inboxDraft.trim();
-                      if (!title) return;
-                      onAddInboxTask(title);
-                      setInboxDraft("");
-                    }}
-                  >
-                    <IconPlus size={16} stroke={1.65} aria-hidden="true" />
-                    <input
-                      aria-label="添加待安排任务"
-                      onChange={(event) => setInboxDraft(event.target.value)}
-                      placeholder="添加待安排任务"
-                      value={inboxDraft}
-                    />
-                  </form>
-                </div>
-                {overdueGroups.length ? (
-                  <div className="overdue-section-label">过期未完成</div>
-                ) : null}
                 {overdueGroups.map(([dateKey, tasks]) => (
                   <div className="overdue-group" key={dateKey}>
                     <span className="overdue-date">{formatOverdueDateLabel(dateKey, todayKey)}</span>
@@ -613,10 +565,12 @@ export function CalendarView({
                         onDelete={() => onDeleteTask(dateKey, task.id)}
                         onEdit={(title) => onEditTask(dateKey, task.id, title)}
                         onKeep={() => onKeepOverdue(dateKey, task.id)}
+                        onPriorityChange={(priority) => onPriorityChangeTask(dateKey, task.id, priority)}
                         onRecurrenceChange={(updates) => onRecurrenceChange(dateKey, task.id, updates)}
                         onReschedule={(targetDateKey) => onRescheduleTask(dateKey, task.id, targetDateKey)}
                         onTimeChange={(time) => onTimeChangeTask(dateKey, task.id, time)}
                         onToggle={() => onToggleTask(dateKey, task.id)}
+                        priority={task.priority}
                         recurrence={recurrenceLabels.get(task.recurrenceId)}
                         recurrenceRule={task.recurrenceId
                           ? { ...recurrenceRuleMap.get(task.recurrenceId), occurrenceDate: task.occurrenceDate || dateKey }
@@ -648,10 +602,12 @@ export function CalendarView({
               onDelete={() => onDeleteTask(selectedKey, task.id)}
               onEdit={(title) => onEditTask(selectedKey, task.id, title)}
               onMove={(sourceId, targetId) => onMoveTask(selectedKey, sourceId, targetId)}
+              onPriorityChange={(priority) => onPriorityChangeTask(selectedKey, task.id, priority)}
               onRecurrenceChange={(updates) => onRecurrenceChange(selectedKey, task.id, updates)}
               onReschedule={(targetDateKey) => onRescheduleTask(selectedKey, task.id, targetDateKey)}
               onTimeChange={(time) => onTimeChangeTask(selectedKey, task.id, time)}
               onToggle={() => onToggleTask(selectedKey, task.id)}
+              priority={task.priority}
               recurrence={recurrenceLabels.get(task.recurrenceId)}
               recurrenceRule={task.recurrenceId
                 ? { ...recurrenceRuleMap.get(task.recurrenceId), occurrenceDate: task.occurrenceDate || selectedKey }

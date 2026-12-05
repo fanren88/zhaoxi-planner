@@ -167,7 +167,7 @@ export function QuickCapture() {
             className={destination === "inbox" ? "is-active" : ""}
             onClick={() => setDestination("inbox")}
             type="button"
-          >待安排</button>
+          >待办</button>
         </div>
       </div>
     </form>
