@@ -7,7 +7,7 @@
 
   **English** | [简体中文](./README.zh-CN.md)
 
-  ![Version](https://img.shields.io/badge/version-0.31.0-007AFF)
+  ![Version](https://img.shields.io/badge/version-0.34.0-007AFF)
   ![Platform](https://img.shields.io/badge/platform-macOS-111111)
   ![Architecture](https://img.shields.io/badge/architecture-Apple%20Silicon-555555)
   ![Tauri](https://img.shields.io/badge/Tauri-2.11-24C8DB)
@@ -18,7 +18,7 @@
 
 ## Download & Installation
 
-The current release is **0.31.0**, for Macs with Apple Silicon (M-series chips).
+The current release is **0.34.0**, for Macs with Apple Silicon (M-series chips).
 
 ### System Requirements
 
@@ -28,7 +28,7 @@ The current release is **0.31.0**, for Macs with Apple Silicon (M-series chips).
 
 ### Installation Steps
 
-1. Go to [GitHub Releases](../../releases/latest) and download the installer named like `朝夕_0.31.0_aarch64.dmg`.
+1. Go to [GitHub Releases](../../releases/latest) and download the installer named like `朝夕_0.34.0_aarch64.dmg`.
 2. Double-click to open the DMG.
 3. Drag 朝夕 (Zhaoxi) into the Applications folder.
 4. Launch Zhaoxi from Applications.
@@ -213,7 +213,7 @@ Run all commands from the project root.
 
 ## Status
 
-The current version is **0.31.0** and the project is under active development. Data structures, interactions, and packaging may change between versions — export a backup before upgrading.
+The current version is **0.34.0** and the project is under active development. Data structures, interactions, and packaging may change between versions — export a backup before upgrading.
 
 GitHub Releases currently provide an Apple Silicon build; there is no Intel (x86_64) installer yet. Because the app uses an Ad-hoc signature, the first launch may require the manual confirmation steps above.
 

@@ -179,7 +179,6 @@ export function OrganizerView({
                   categories={categories}
                   categoryId={task.categoryId}
                   completed={false}
-                  expandable
                   id={task.id}
                   label={task.title}
                   onCategoryChange={(categoryId) => onCategoryChangeTask(todayKey, task.id, categoryId)}
@@ -220,7 +219,6 @@ export function OrganizerView({
                       categories={categories}
                       categoryId={task.categoryId}
                       completed={false}
-                      expandable
                       id={task.id}
                       label={task.title}
                       onCategoryChange={(categoryId) => onCategoryChangeTask(dateKey, task.id, categoryId)}

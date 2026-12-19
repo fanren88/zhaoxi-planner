@@ -4,11 +4,15 @@ mod icloud_sync;
 
 use database::DatabaseState;
 use serde::Deserialize;
+use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem, Submenu, HELP_SUBMENU_ID},
-    AppHandle, Emitter, Manager, Runtime,
+    AppHandle, Emitter, Manager, Runtime, State,
 };
 use tauri_plugin_global_shortcut::{Builder as ShortcutBuilder, ShortcutState};
+
+#[cfg(target_os = "macos")]
+use objc2_app_kit::{NSEvent, NSWindow};
 
 const HELP_SHORTCUT_MENU_PREFIX: &str = "help-shortcut-";
 
@@ -52,6 +56,178 @@ fn install_function_key_input_forwarder() {
     } else {
         log::warn!("failed to install the macOS Fn input-method event forwarder");
     }
+}
+
+/// A clickable control the drag region must leave alone, in points measured from
+/// the window's top-left corner.
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct NativeDragExclusion {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl NativeDragExclusion {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+}
+
+/// Window-drag region reported by the web view, in points measured from the
+/// window's top-left corner, minus the interactive controls it covers.
+#[derive(Clone, Debug)]
+struct NativeDragRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    exclusions: Vec<NativeDragExclusion>,
+}
+
+impl NativeDragRect {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        let inside =
+            x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height;
+        inside
+            && !self
+                .exclusions
+                .iter()
+                .any(|excluded| excluded.contains(x, y))
+    }
+}
+
+#[derive(Default)]
+struct NativeDragState {
+    rect: Mutex<Option<NativeDragRect>>,
+}
+
+#[tauri::command]
+fn set_native_drag_region(
+    state: State<'_, NativeDragState>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    exclusions: Vec<NativeDragExclusion>,
+) {
+    *state.rect.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        Some(NativeDragRect {
+            x,
+            y,
+            width,
+            height,
+            exclusions,
+        });
+}
+
+// AppKit expects a window drag to start by handing the original mouse-down event to
+// the window server. Tauri's `data-tauri-drag-region` instead asks for the drag over
+// IPC, by which time that event may already have been dispatched; the drag then fails
+// to start, which is what happens with the trackpad's three-finger drag.
+#[cfg(target_os = "macos")]
+fn install_native_window_drag<R: Runtime>(app: &AppHandle<R>) {
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSEventMask, NSEventType};
+    use std::ptr::NonNull;
+
+    let Some(main_window) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(raw_window) = main_window.ns_window() else {
+        return;
+    };
+    let Some(window) = (unsafe { Retained::retain(raw_window.cast::<NSWindow>()) }) else {
+        return;
+    };
+    let app = app.clone();
+
+    let handler = RcBlock::new(move |event_ptr: NonNull<NSEvent>| -> *mut NSEvent {
+        let event = unsafe { event_ptr.as_ref() };
+        if event.r#type() == NSEventType::LeftMouseDown
+            && handles_native_window_drag(&window, event, &app)
+        {
+            return std::ptr::null_mut();
+        }
+        event_ptr.as_ptr()
+    });
+
+    let monitor = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown, &handler)
+    };
+
+    if let Some(monitor) = monitor {
+        // AppKit owns the monitor for the lifetime of the application.
+        std::mem::forget(monitor);
+    } else {
+        log::warn!("failed to install the macOS native window drag monitor");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn handles_native_window_drag<R: Runtime>(
+    window: &NSWindow,
+    event: &NSEvent,
+    app: &AppHandle<R>,
+) -> bool {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    // Double-clicks keep going to Tauri's script, which zooms on mouse-up like a native title bar.
+    if event.clickCount() >= 2 {
+        return false;
+    }
+    let Some(state) = app.try_state::<NativeDragState>() else {
+        return false;
+    };
+    let rect = state
+        .rect
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let Some(rect) = rect else {
+        return false;
+    };
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return false;
+    };
+    let Some(event_window) = event.window(main_thread) else {
+        return false;
+    };
+    if !std::ptr::eq(&*event_window, window) {
+        return false;
+    }
+
+    let location = event.locationInWindow();
+    let y_from_top = window.frame().size.height - location.y;
+    if !rect.contains(location.x, y_from_top) {
+        return false;
+    }
+
+    // The traffic lights overlap the region but are not web content; leave them to AppKit.
+    let Some(content_view) = window.contentView() else {
+        return false;
+    };
+    let frame_view = unsafe { content_view.superview() };
+    let lands_on_web_content = frame_view
+        .and_then(|frame_view| frame_view.hitTest(location))
+        .is_some_and(|hit| {
+            std::ptr::eq(&*hit, &*content_view) || hit.isDescendantOf(&content_view)
+        });
+    if !lands_on_web_content {
+        return false;
+    }
+
+    // A swallowed mouse-down never reaches -sendEvent:, which is what would otherwise
+    // bring an inactive window to the front.
+    if !window.isKeyWindow() {
+        window.makeKeyAndOrderFront(None);
+        #[allow(deprecated)]
+        NSApplication::sharedApplication(main_thread).activateIgnoringOtherApps(true);
+    }
+    window.performWindowDragWithEvent(event);
+    true
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -154,6 +330,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             install_function_key_input_forwarder();
 
+            app.manage(NativeDragState::default());
+            #[cfg(target_os = "macos")]
+            install_native_window_drag(app.handle());
+
             let database_path = app.path().app_data_dir()?.join("zhaoxi.sqlite3");
             database::initialize(&database_path).map_err(std::io::Error::other)?;
             app.manage(DatabaseState::new(database_path));
@@ -179,6 +359,7 @@ pub fn run() {
             database::save_planner_data,
             database::migrate_legacy_data,
             database::quick_capture_add_task,
+            set_native_drag_region,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -210,5 +391,40 @@ mod tests {
             shortcut.id == "quick-capture"
                 && shortcut.accelerator.as_deref() == Some("Option+Shift+N")
         }));
+    }
+
+    #[test]
+    fn native_drag_region_covers_the_sidebar_but_not_its_controls() {
+        let region = super::NativeDragRect {
+            x: 0.0,
+            y: 0.0,
+            width: 260.0,
+            height: 700.0,
+            exclusions: vec![
+                // A nav item and the settings button.
+                super::NativeDragExclusion {
+                    x: 16.0,
+                    y: 96.0,
+                    width: 228.0,
+                    height: 52.0,
+                },
+                super::NativeDragExclusion {
+                    x: 16.0,
+                    y: 620.0,
+                    width: 228.0,
+                    height: 52.0,
+                },
+            ],
+        };
+
+        assert!(region.contains(40.0, 20.0), "the title strip stays draggable");
+        assert!(region.contains(40.0, 350.0), "blank sidebar stays draggable");
+        assert!(region.contains(0.0, 0.0));
+        assert!(
+            !region.contains(260.0, 20.0),
+            "the right edge stays exclusive"
+        );
+        assert!(!region.contains(40.0, 100.0), "a nav item is excluded");
+        assert!(!region.contains(40.0, 640.0), "the settings item is excluded");
     }
 }

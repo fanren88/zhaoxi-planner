@@ -7,7 +7,7 @@
 
   [English](./README.md) | **简体中文**
 
-  ![Version](https://img.shields.io/badge/version-0.31.0-007AFF)
+  ![Version](https://img.shields.io/badge/version-0.34.0-007AFF)
   ![Platform](https://img.shields.io/badge/platform-macOS-111111)
   ![Architecture](https://img.shields.io/badge/architecture-Apple%20Silicon-555555)
   ![Tauri](https://img.shields.io/badge/Tauri-2.11-24C8DB)
@@ -18,7 +18,7 @@
 
 ## 下载与安装
 
-当前发布版本为 **0.31.0**，支持搭载 Apple Silicon（M 系列芯片）的 Mac。
+当前发布版本为 **0.34.0**，支持搭载 Apple Silicon（M 系列芯片）的 Mac。
 
 ### 系统要求
 
@@ -28,7 +28,7 @@
 
 ### 安装步骤
 
-1. 前往 [GitHub Releases](../../releases/latest)，下载名称类似 `朝夕_0.31.0_aarch64.dmg` 的安装包。
+1. 前往 [GitHub Releases](../../releases/latest)，下载名称类似 `朝夕_0.34.0_aarch64.dmg` 的安装包。
 2. 双击打开 DMG。
 3. 将「朝夕」拖入「Applications / 应用程序」文件夹。
 4. 从「应用程序」中启动朝夕。
@@ -213,7 +213,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## 项目状态
 
-当前版本为 **0.31.0**，项目仍在持续开发中。数据结构、交互和打包配置可能随版本迭代而调整，升级前建议先导出备份。
+当前版本为 **0.34.0**，项目仍在持续开发中。数据结构、交互和打包配置可能随版本迭代而调整，升级前建议先导出备份。
 
 当前 GitHub Release 提供 Apple Silicon 版本，暂不包含 Intel（x86_64）安装包。由于使用 Ad-hoc 签名，首次打开可能需要按上方步骤由用户手动确认。
 

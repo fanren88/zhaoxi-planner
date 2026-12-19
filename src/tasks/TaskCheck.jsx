@@ -26,7 +26,6 @@ export function TaskCheck({
   categories = [],
   categoryId,
   completed,
-  expandable = false,
   focused = false,
   id,
   label,
@@ -49,7 +48,6 @@ export function TaskCheck({
   todayKey,
 }) {
   const [editing, setEditing] = useState(false);
-  const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState(label);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [rescheduleTimeOpen, setRescheduleTimeOpen] = useState(false);
@@ -90,18 +88,9 @@ export function TaskCheck({
 
   function startEditing() {
     if (!onEdit) return;
-    setExpanded(false);
     setDraft(label);
     setEditing(true);
     window.requestAnimationFrame(() => inputRef.current?.select());
-  }
-
-  function handleTitleClick() {
-    if (expandable) {
-      setExpanded((current) => !current);
-      return;
-    }
-    startEditing();
   }
 
   function finishEditing() {
@@ -214,13 +203,9 @@ export function TaskCheck({
           />
         ) : (
           <button
-            aria-expanded={expandable ? expanded : undefined}
-            className={`task-title-button ${expanded ? "is-expanded" : ""}`}
-            onClick={handleTitleClick}
-            onDoubleClick={expandable ? startEditing : undefined}
-            title={expandable
-              ? `${expanded ? "点击收起" : "点击展开"}，双击编辑`
-              : (onEdit ? "点击编辑" : undefined)}
+            className="task-title-button"
+            onClick={startEditing}
+            title={onEdit ? "点击编辑" : undefined}
             type="button"
           >{label}</button>
         )}

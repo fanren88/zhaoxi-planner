@@ -1,6 +1,6 @@
 [package]
 name = "zhaoxi"
-version = "0.31.0"
+version = "0.34.0"
 description = "A local-first personal planner for macOS"
 authors = ["ZhaoXi"]
 license = ""
@@ -33,8 +33,11 @@ block2 = "0.6.2"
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "block2",
+  "NSApplication",
   "NSEvent",
   "NSTextInputContext",
+  "NSView",
+  "NSWindow",
 ] }
 
 # Remove this override after tauri-apps/wry#1711 is included in a Wry release.

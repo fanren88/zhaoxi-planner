@@ -153,6 +153,7 @@ export function App() {
   const [pendingFocusTaskId, setPendingFocusTaskId] = useState(null);
   const [scopeRequest, setScopeRequest] = useState(null);
   const scopeResolverRef = useRef(null);
+  const nativeDragRegionRef = useRef(null);
   const [backupAction, setBackupAction] = useState({ status: "idle", message: "" });
   const {
     categories,
@@ -250,6 +251,52 @@ export function App() {
       unlistenFns.forEach((unlisten) => unlisten());
     };
   }, [isTauri, setInboxTasks, setTasksByDate]);
+
+  // macOS moves the window itself once it knows where the drag region is, which keeps
+  // the system's three-finger trackpad drag working; Tauri's own handler remains the fallback.
+  useEffect(() => {
+    if (!isTauri) return undefined;
+    const sidebar = nativeDragRegionRef.current;
+    if (!sidebar) return undefined;
+    let frame = 0;
+    let cancelled = false;
+    const report = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const rect = sidebar.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        // Interactive controls stay clickable: the native layer skips drags that
+        // start on them, mirroring Tauri's own drag-region rules.
+        const exclusions = [];
+        for (const element of sidebar.querySelectorAll("button, a, input, select, textarea, label, summary")) {
+          const bounds = element.getBoundingClientRect();
+          if (bounds.width > 0 && bounds.height > 0) {
+            exclusions.push({ x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height });
+          }
+        }
+        import("@tauri-apps/api/core").then(({ invoke }) => {
+          if (cancelled) return;
+          return invoke("set_native_drag_region", {
+            x: rect.left,
+            y: rect.top,
+            width: rect.width,
+            height: rect.height,
+            exclusions,
+          }).catch(() => {});
+        });
+      });
+    };
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(sidebar);
+    window.addEventListener("resize", report);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("resize", report);
+    };
+  }, [isTauri]);
 
   useEffect(() => {
     if (!dataReady || recurrenceRules.length === 0) return;
@@ -1026,7 +1073,7 @@ export function App() {
   return (
     <>
     <main className={`app-shell view-${activeView}${isTauri ? " is-native" : ""}`}>
-      <aside className="sidebar">
+      <aside className="sidebar" data-tauri-drag-region="deep" ref={nativeDragRegionRef}>
         {isTauri ? (
           <div className="native-titlebar-drag" data-tauri-drag-region aria-hidden="true" />
         ) : (

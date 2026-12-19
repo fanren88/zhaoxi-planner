@@ -556,7 +556,6 @@ export function CalendarView({
                         categories={categories}
                         categoryId={task.categoryId}
                         completed={false}
-                        expandable
                         id={task.id}
                         key={task.id}
                         label={task.title}
@@ -592,7 +591,6 @@ export function CalendarView({
               categories={categories}
               categoryId={task.categoryId}
               completed={task.completed}
-              expandable
               focused={pendingFocusTaskId === task.id}
               id={task.id}
               key={task.id}
