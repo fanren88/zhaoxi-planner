@@ -44,6 +44,74 @@ test("builds human-readable week, month, year, and all-time ranges", () => {
   assert.equal(getStatisticsRange("all", anchor).label, "全部记录");
 });
 
+test("compares the selected period with the previous one", () => {
+  const result = getTaskStatistics({
+    anchor: new Date(2026, 6, 29, 12),
+    categories: [fitness, reading],
+    scope: "week",
+    tasksByDate,
+    today: new Date(2026, 6, 29, 12),
+  });
+
+  assert.deepEqual(result.previous, {
+    completed: 0,
+    pending: 0,
+    total: 0,
+    completionRate: 0,
+  });
+
+  const monthResult = getTaskStatistics({
+    anchor: new Date(2026, 6, 29, 12),
+    categories: [fitness, reading],
+    scope: "month",
+    tasksByDate,
+    today: new Date(2026, 7, 31, 12),
+  });
+
+  assert.deepEqual(monthResult.summary, {
+    completed: 3,
+    pending: 2,
+    total: 5,
+    completionRate: 60,
+  });
+  // The month before the selected July window (June 2026) has no task data.
+  assert.deepEqual(monthResult.previous, {
+    completed: 0,
+    pending: 0,
+    total: 0,
+    completionRate: 0,
+  });
+
+  // Anchor on the week right after the 2025-12-31 task: that task lands in the
+  // previous week window and only there.
+  const afterNewYearWeek = getTaskStatistics({
+    anchor: new Date(2026, 0, 7, 12),
+    categories: [fitness, reading],
+    scope: "week",
+    tasksByDate,
+    today: new Date(2026, 7, 31, 12),
+  });
+  assert.equal(afterNewYearWeek.previous.completed, 1);
+  assert.equal(afterNewYearWeek.previous.total, 1);
+  assert.equal(afterNewYearWeek.previous.completionRate, 100);
+
+  const allResult = getTaskStatistics({
+    anchor: new Date(2026, 6, 29, 12),
+    categories: [fitness, reading],
+    scope: "all",
+    tasksByDate,
+    today: new Date(2026, 7, 31, 12),
+  });
+
+  // The all-time scope has no previous period; its comparison object is a zero summary.
+  assert.deepEqual(allResult.previous, {
+    completed: 0,
+    pending: 0,
+    total: 0,
+    completionRate: 0,
+  });
+});
+
 test("summarizes daily tasks and excludes dates after today", () => {
   const result = getTaskStatistics({
     anchor: new Date(2026, 6, 29, 12),

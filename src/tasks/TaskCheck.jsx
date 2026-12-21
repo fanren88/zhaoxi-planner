@@ -131,7 +131,7 @@ export function TaskCheck({
 
   return (
     <div
-      className={`task-row-shell${focused ? " is-focused" : ""}`}
+      className={`task-row-shell${focused ? " is-focused" : ""}${editing ? " is-editing" : ""}`}
       draggable={Boolean(onMove) && !editing}
       onDragEnd={handleDragEnd}
       onDragOver={(event) => event.preventDefault()}
@@ -245,20 +245,20 @@ export function TaskCheck({
         ) : null}
       </div>
       <div className="task-row-actions">
-        {onCategoryChange && !selectedCategory ? (
+        {onCategoryChange ? (
           <CategoryPicker
             categories={categories}
             label={label}
             onChange={onCategoryChange}
-            onCreate={onCreateCategory}
+            onCreateCategory={onCreateCategory}
             value={categoryId}
           />
         ) : null}
-        {onPriorityChange && !hasPriority ? (
+        {onPriorityChange ? (
           <PriorityPicker
             label={label}
             onChange={onPriorityChange}
-            value=""
+            value={priority}
           />
         ) : null}
         {onReschedule ? (

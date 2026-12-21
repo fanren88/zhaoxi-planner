@@ -1,4 +1,4 @@
-import { startOfWeek } from "./periods.js";
+import { shiftPeriodDate, startOfWeek } from "./periods.js";
 
 export const STATISTICS_SCOPES = ["week", "month", "year", "all"];
 
@@ -155,6 +155,15 @@ export function getTaskStatistics({
   const eligibleEntries = Object.entries(tasksByDate)
     .filter(([dateKey]) => isEligibleDate(dateKey, range, todayKey))
     .sort(([left], [right]) => left.localeCompare(right));
+  // The previous period feeds the “较上期” deltas shown next to each metric.
+  const previousRange = range.scope === "all"
+    ? null
+    : getStatisticsRange(scope, shiftPeriodDate(scope, atNoon(anchor), -1));
+  const previousEntries = previousRange
+    ? Object.entries(tasksByDate)
+        .filter(([dateKey]) => isEligibleDate(dateKey, previousRange, todayKey))
+    : [];
+  const previousSummary = summarizeEntries(previousEntries);
   const trend = buildTrendBuckets(
     range,
     anchor,
@@ -223,7 +232,26 @@ export function getTaskStatistics({
       total,
       completionRate: total ? Math.round((completed / total) * 100) : 0,
     },
+    previous: previousSummary,
     trend,
     categories: categoryStats,
+  };
+}
+
+function summarizeEntries(entries) {
+  let completed = 0;
+  let pending = 0;
+  for (const [, tasks] of entries) {
+    for (const task of Array.isArray(tasks) ? tasks : []) {
+      if (task?.completed === true) completed += 1;
+      else pending += 1;
+    }
+  }
+  const total = completed + pending;
+  return {
+    completed,
+    pending,
+    total,
+    completionRate: total ? Math.round((completed / total) * 100) : 0,
   };
 }

@@ -55,6 +55,7 @@ export function CalendarView({
   onRecurrenceChange,
   onDeleteSelectedItems,
   onBatchReschedule,
+  onBatchComplete,
   onRescheduleTask,
   onTimeChangeTask,
   onToday,
@@ -473,6 +474,7 @@ export function CalendarView({
             onRecurrenceChange={onRecurrenceChange}
             onRescheduleTask={onRescheduleTask}
             onBatchReschedule={onBatchReschedule}
+            onBatchComplete={onBatchComplete}
             onTimeChangeTask={onTimeChangeTask}
             onToggleTask={onToggleTask}
             overdueGroups={overdueGroups}

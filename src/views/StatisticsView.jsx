@@ -3,6 +3,35 @@ import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
 import { getTaskStatistics } from "../data/statistics.js";
 import { shiftPeriodDate } from "../data/periods.js";
 
+const RING_RADIUS = 54;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+function formatDelta(delta) {
+  if (delta > 0) return `+${delta}`;
+  return String(delta);
+}
+
+function deltaTone(delta) {
+  if (delta > 0) return "is-up";
+  if (delta < 0) return "is-down";
+  return "";
+}
+
+function MetricDelta({ label, previous, fewerIsBetter = false }) {
+  if (previous == null) return null;
+  const delta = label - previous;
+  if (delta === 0) {
+    return <span className="statistics-metric__delta is-flat">与上期持平</span>;
+  }
+  const up = delta > 0;
+  const improved = fewerIsBetter ? !up : up;
+  return (
+    <span className={`statistics-metric__delta ${improved ? "is-up" : "is-down"}`}>
+      {up ? "▲" : "▼"} {formatDelta(Math.abs(delta))} 较上期
+    </span>
+  );
+}
+
 export function StatisticsView({ categories, tasksByDate }) {
   const [scope, setScope] = useState("month");
   const [anchor, setAnchor] = useState(() => new Date());
@@ -31,6 +60,16 @@ export function StatisticsView({ categories, tasksByDate }) {
     1,
     ...statistics.categories.map((category) => category.completed),
   );
+  const todayKey = useMemo(() => {
+    const year = today.getFullYear();
+    const month = String(today.getMonth() + 1).padStart(2, "0");
+    const day = String(today.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }, [today]);
+  const rateDelta = statistics.summary.completionRate - statistics.previous.completionRate;
+  const ringDash = (statistics.summary.completionRate / 100) * RING_CIRCUMFERENCE;
+  // “全部”没有上一个可比周期，增量标注只在周/月/年范围显示。
+  const comparablePrevious = scope === "all" ? null : statistics.previous;
 
   function changeRange(delta) {
     if (scope === "all") return;
@@ -100,33 +139,53 @@ export function StatisticsView({ categories, tasksByDate }) {
           aria-label={`每日任务统计：已完成 ${statistics.summary.completed} 项，未完成 ${statistics.summary.pending} 项，完成率 ${statistics.summary.completionRate}%`}
           className="statistics-overview"
         >
+          <div className="statistics-overview__ring">
+            <svg
+              aria-hidden="true"
+              className="statistics-ring"
+              viewBox="0 0 140 140"
+            >
+              <circle className="statistics-ring__track" cx="70" cy="70" r={RING_RADIUS} />
+              <circle
+                className="statistics-ring__value"
+                cx="70"
+                cy="70"
+                r={RING_RADIUS}
+                strokeDasharray={`${ringDash} ${RING_CIRCUMFERENCE - ringDash}`}
+              />
+            </svg>
+            <div className="statistics-ring__label">
+              <strong>{statistics.summary.completionRate}<small>%</small></strong>
+              <span>完成率</span>
+            </div>
+            {statistics.previous.total ? (
+              <span
+                className={`statistics-ring__delta ${deltaTone(rateDelta)}`}
+                title={`上期完成率 ${statistics.previous.completionRate}%`}
+              >
+                {rateDelta === 0
+                  ? "与上期持平"
+                  : `${rateDelta > 0 ? "▲" : "▼"} ${formatDelta(Math.abs(rateDelta))}% 较上期`}
+              </span>
+            ) : null}
+          </div>
           <div className="statistics-overview__metrics">
             <div className="statistics-metric is-primary">
               <span>已完成</span>
               <p><strong>{statistics.summary.completed}</strong><small>项</small></p>
+              <MetricDelta label={statistics.summary.completed} previous={comparablePrevious?.completed ?? null} />
             </div>
             <div className="statistics-metric">
               <span>未完成</span>
               <p><strong>{statistics.summary.pending}</strong><small>项</small></p>
+              <MetricDelta fewerIsBetter label={statistics.summary.pending} previous={comparablePrevious?.pending ?? null} />
             </div>
             <div className="statistics-metric">
-              <span>完成率</span>
-              <p><strong>{statistics.summary.completionRate}</strong><small>%</small></p>
+              <span>总任务</span>
+              <p><strong>{statistics.summary.total}</strong><small>项</small></p>
+              <MetricDelta label={statistics.summary.total} previous={comparablePrevious?.total ?? null} />
             </div>
           </div>
-          <div
-            aria-label={`每日任务完成率 ${statistics.summary.completionRate}%`}
-            aria-valuemax="100"
-            aria-valuemin="0"
-            aria-valuenow={statistics.summary.completionRate}
-            className="statistics-overview__progress"
-            role="progressbar"
-          >
-            <span style={{ width: `${statistics.summary.completionRate}%` }} />
-          </div>
-          <p className="statistics-overview__meta">
-            共 {statistics.summary.total} 项每日任务
-          </p>
         </section>
 
         <section className="statistics-section">
@@ -155,14 +214,17 @@ export function StatisticsView({ categories, tasksByDate }) {
                   const completedShare = bucket.total
                     ? Math.round((bucket.completed / bucket.total) * 100)
                     : 0;
+                  const isToday = bucket.key === todayKey;
                   return (
                     <div
                       aria-label={`${bucket.label}：已完成 ${bucket.completed} 项，未完成 ${bucket.pending} 项`}
-                      className="statistics-chart__column"
+                      className={`statistics-chart__column${isToday ? " is-today" : ""}`}
                       key={bucket.key}
-                      title={`${bucket.label} · 完成 ${bucket.completed} · 未完成 ${bucket.pending}`}
                     >
                       <div className="statistics-chart__bar">
+                        <div className="statistics-chart__bubble">
+                          {bucket.label} · 完成 {bucket.completed} · 未完成 {bucket.pending}
+                        </div>
                         {bucket.total ? (
                           <div className="statistics-chart__stack" style={{ height: `${height}%` }}>
                             {bucket.pending ? (
@@ -180,7 +242,9 @@ export function StatisticsView({ categories, tasksByDate }) {
                           </div>
                         ) : null}
                       </div>
-                      <span className="statistics-chart__label">{bucket.shortLabel}</span>
+                      <span className={`statistics-chart__label${isToday ? " is-today" : ""}`}>
+                        {isToday && scope === "week" ? "今天" : bucket.shortLabel}
+                      </span>
                     </div>
                   );
                 })}
@@ -199,8 +263,17 @@ export function StatisticsView({ categories, tasksByDate }) {
             </div>
           </header>
           <div className="statistics-panel statistics-category-panel">
-            {statistics.categories.length ? statistics.categories.map((category) => (
-              <div className="statistics-category-row" key={category.categoryId}>
+            {statistics.categories.length ? statistics.categories.map((category, index) => (
+              <div
+                className={`statistics-category-row${index === 0 ? " is-leading" : ""}`}
+                key={category.categoryId}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`statistics-category-row__rank${index < 3 ? ` is-rank-${index + 1}` : ""}`}
+                >
+                  {index + 1}
+                </span>
                 <strong>{category.name}</strong>
                 <div
                   aria-label={`${category.name}完成 ${category.completed} 次，共 ${category.total} 项`}

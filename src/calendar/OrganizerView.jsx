@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { IconCalendarEvent } from "@tabler/icons-react";
+import { IconCalendarEvent, IconCircleCheck, IconChevronDown } from "@tabler/icons-react";
 import { recurrenceLabel, offsetDateKey } from "../data/recurrence.js";
 import { formatOverdueDateLabel } from "../data/dates.js";
 import { TaskCheck } from "../tasks/TaskCheck.jsx";
@@ -7,6 +7,7 @@ import { TaskCheck } from "../tasks/TaskCheck.jsx";
 export function OrganizerView({
   categories,
   onBatchReschedule,
+  onBatchComplete,
   onCategoryChangeTask,
   onCreateCategory,
   onDeleteSelectedItems,
@@ -25,7 +26,13 @@ export function OrganizerView({
 }) {
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
+  // 超过一周的旧任务默认收起，只留计数；选择或全选触及它们时自动展开。
+  const [olderCollapsed, setOlderCollapsed] = useState(true);
   const recurrenceRuleMap = new Map(recurrenceRules.map((rule) => [rule.id, rule]));
+  const olderCutoffKey = offsetDateKey(todayKey, -7);
+  const recentGroups = overdueGroups.filter(([dateKey]) => dateKey >= olderCutoffKey);
+  const olderGroups = overdueGroups.filter(([dateKey]) => dateKey < olderCutoffKey);
+  const olderTotal = olderGroups.reduce((total, [, tasks]) => total + tasks.length, 0);
   const overdueTotal = overdueGroups.reduce((total, [, tasks]) => total + tasks.length, 0);
   const todayTotal = todayTasks.length;
 
@@ -44,6 +51,7 @@ export function OrganizerView({
 
   function toggleItem(item) {
     const id = idForItem(item);
+    if (olderCollapsed && item.dateKey < olderCutoffKey) setOlderCollapsed(false);
     setSelectedIds((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
@@ -53,6 +61,7 @@ export function OrganizerView({
   }
 
   function toggleSelectAll() {
+    if (olderCollapsed && olderTotal) setOlderCollapsed(false);
     setSelectedIds((current) => (
       current.size === selectableCount
         ? new Set()
@@ -86,6 +95,12 @@ export function OrganizerView({
     setSelectedIds(new Set());
   }
 
+  function batchComplete() {
+    if (!selectedIds.size) return;
+    onBatchComplete({ day: selectedDayItems() });
+    setSelectedIds(new Set());
+  }
+
   function renderPickWrapper(item, key, content) {
     if (!batchMode) return <div key={key}>{content}</div>;
     const id = idForItem(item);
@@ -98,6 +113,44 @@ export function OrganizerView({
           type="checkbox"
         />
         {content}
+      </div>
+    );
+  }
+
+  function renderDateGroup(dateKey, tasks) {
+    return (
+      <div className="organizer-date-group" key={dateKey}>
+        <span className="organizer-date">{formatOverdueDateLabel(dateKey, todayKey)}</span>
+        {tasks.map((task) => renderPickWrapper(
+          { dateKey, taskId: task.id, title: task.title },
+          task.id,
+          <TaskCheck
+            categories={categories}
+            categoryId={task.categoryId}
+            completed={false}
+            id={task.id}
+            label={task.title}
+            onCategoryChange={(categoryId) => onCategoryChangeTask(dateKey, task.id, categoryId)}
+            onCreateCategory={onCreateCategory}
+            onDelete={() => onDeleteTask(dateKey, task.id)}
+            onEdit={(title) => onEditTask(dateKey, task.id, title)}
+            onKeep={() => onKeepOverdue(dateKey, task.id)}
+            onPriorityChange={(priority) => onPriorityChangeTask(dateKey, task.id, priority)}
+            onRecurrenceChange={(updates) => onRecurrenceChange(dateKey, task.id, updates)}
+            onReschedule={(targetDateKey) => onRescheduleTask(dateKey, task.id, targetDateKey)}
+            onTimeChange={(time) => onTimeChangeTask(dateKey, task.id, time)}
+            onToggle={() => onToggleTask(dateKey, task.id)}
+            priority={task.priority}
+            recurrence={task.recurrenceId
+              ? recurrenceLabel(recurrenceRuleMap.get(task.recurrenceId))
+              : undefined}
+            recurrenceRule={task.recurrenceId
+              ? { ...recurrenceRuleMap.get(task.recurrenceId), occurrenceDate: task.occurrenceDate || dateKey }
+              : undefined}
+            time={task.time}
+            todayKey={todayKey}
+          />,
+        ))}
       </div>
     );
   }
@@ -129,6 +182,14 @@ export function OrganizerView({
                       type="button"
                     >
                       安排到明天
+                    </button>
+                    <button
+                      className="organizer-batch-complete"
+                      disabled={!selectedCount}
+                      onClick={batchComplete}
+                      type="button"
+                    >
+                      标记完成
                     </button>
                     <button
                       className="organizer-batch-delete"
@@ -164,7 +225,11 @@ export function OrganizerView({
               )}
             </div>
           ) : (
-            <p className="organizer-empty">没有待整理的任务。</p>
+            <div className="organizer-empty">
+              <IconCircleCheck size={40} stroke={1.3} aria-hidden="true" />
+              <strong>整理完成</strong>
+              <span>今天没有需要整理的任务</span>
+            </div>
           )}
           {todayTasks.length ? (
             <section className="organizer-section" aria-label="今天的任务">
@@ -209,41 +274,35 @@ export function OrganizerView({
                 <strong>过期未完成</strong>
                 <small>{overdueTotal} 项</small>
               </header>
-              {overdueGroups.map(([dateKey, tasks]) => (
-                <div className="organizer-date-group" key={dateKey}>
-                  <span className="organizer-date">{formatOverdueDateLabel(dateKey, todayKey)}</span>
-                  {tasks.map((task) => renderPickWrapper(
-                    { dateKey, taskId: task.id, title: task.title },
-                    task.id,
-                    <TaskCheck
-                      categories={categories}
-                      categoryId={task.categoryId}
-                      completed={false}
-                      id={task.id}
-                      label={task.title}
-                      onCategoryChange={(categoryId) => onCategoryChangeTask(dateKey, task.id, categoryId)}
-                      onCreateCategory={onCreateCategory}
-                      onDelete={() => onDeleteTask(dateKey, task.id)}
-                      onEdit={(title) => onEditTask(dateKey, task.id, title)}
-                      onKeep={() => onKeepOverdue(dateKey, task.id)}
-                      onPriorityChange={(priority) => onPriorityChangeTask(dateKey, task.id, priority)}
-                      onRecurrenceChange={(updates) => onRecurrenceChange(dateKey, task.id, updates)}
-                      onReschedule={(targetDateKey) => onRescheduleTask(dateKey, task.id, targetDateKey)}
-                      onTimeChange={(time) => onTimeChangeTask(dateKey, task.id, time)}
-                      onToggle={() => onToggleTask(dateKey, task.id)}
-                      priority={task.priority}
-                      recurrence={task.recurrenceId
-                        ? recurrenceLabel(recurrenceRuleMap.get(task.recurrenceId))
-                        : undefined}
-                      recurrenceRule={task.recurrenceId
-                        ? { ...recurrenceRuleMap.get(task.recurrenceId), occurrenceDate: task.occurrenceDate || dateKey }
-                        : undefined}
-                      time={task.time}
-                      todayKey={todayKey}
-                    />,
-                  ))}
-                </div>
-              ))}
+              {recentGroups.map(([dateKey, tasks]) => renderDateGroup(dateKey, tasks))}
+              {olderGroups.length ? (
+                olderCollapsed ? (
+                  <button
+                    aria-expanded="false"
+                    className="organizer-older-toggle"
+                    onClick={() => setOlderCollapsed(false)}
+                    type="button"
+                  >
+                    <IconChevronDown className="is-collapsed" size={15} stroke={1.6} aria-hidden="true" />
+                    更早的任务
+                    <small>{olderTotal} 项，点击展开</small>
+                  </button>
+                ) : (
+                  <div className="organizer-older-group">
+                    <button
+                      aria-expanded="true"
+                      className="organizer-older-toggle is-open"
+                      onClick={() => setOlderCollapsed(true)}
+                      type="button"
+                    >
+                      <IconChevronDown size={15} stroke={1.6} aria-hidden="true" />
+                      更早的任务
+                      <small>{olderTotal} 项，点击收起</small>
+                    </button>
+                    {olderGroups.map(([dateKey, tasks]) => renderDateGroup(dateKey, tasks))}
+                  </div>
+                )
+              ) : null}
             </section>
           ) : null}
       </>

@@ -289,6 +289,11 @@ export function App() {
     report();
     const observer = new ResizeObserver(report);
     observer.observe(sidebar);
+    // Buttons resize on their own (badge counts, label swaps) without moving the
+    // sidebar, so track them too or the reported exclusion rects go stale.
+    for (const element of sidebar.querySelectorAll("button, a, input, select, textarea, label, summary")) {
+      observer.observe(element);
+    }
     window.addEventListener("resize", report);
     return () => {
       cancelled = true;
@@ -652,6 +657,25 @@ export function App() {
     }
     if (nextTasks !== tasksByDate) setTasksByDate(nextTasks);
     if (nextInbox !== inboxTasks) setInboxTasks(nextInbox);
+  }
+
+  // 整理视图批量完成：把选中的每日任务标记为已完成，保留在原日期
+  function batchCompleteItems({ day = [] } = {}) {
+    if (!day.length) return;
+    const doomed = new Map();
+    for (const { dateKey, taskId } of day) {
+      if (!doomed.has(dateKey)) doomed.set(dateKey, new Set());
+      doomed.get(dateKey).add(taskId);
+    }
+    setTasksByDate((current) => {
+      const next = { ...current };
+      for (const [dateKey, ids] of doomed) {
+        next[dateKey] = (next[dateKey] || []).map((task) => (
+          ids.has(task.id) ? { ...task, completed: true } : task
+        ));
+      }
+      return next;
+    });
   }
 
   // 整理视图批量删除：与单删一样进最近删除；重复任务按“仅此任务”处理
@@ -1160,6 +1184,7 @@ export function App() {
           onDeleteSelectedItems={batchDeleteItems}
           onRescheduleTask={rescheduleTask}
           onBatchReschedule={batchRescheduleItems}
+          onBatchComplete={batchCompleteItems}
           onTimeChangeTask={updateTaskTime}
           onWeekChange={changeWeek}
           onSelectDate={setSelectedDate}
