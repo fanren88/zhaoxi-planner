@@ -219,4 +219,4 @@ GitHub Releases currently provide an Apple Silicon build; there is no Intel (x86
 
 ## License
 
-No open-source license has been declared for this project yet. All rights reserved by default unless otherwise stated.
+This project is released under the [MIT License](LICENSE).
